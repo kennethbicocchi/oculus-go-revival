@@ -17,7 +17,7 @@ public final class ProbeService extends IntentService {
     @Override protected void onHandleIntent(Intent ignored) {
         try (ProbeServer server = new ProbeServer()) {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(server.url()))
-                    .setClassName("com.oculus.browser", "com.oculus.browser.WebVRActivity")
+                    .setClassName("com.oculus.os.vrbrowserlauncher", "com.oculus.os.vrbrowserlauncher.MainActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             if (!server.serve(name -> getAssets().open(name), 30000))
                 message("Go WebXR timed out. Reopen the check to try again.");

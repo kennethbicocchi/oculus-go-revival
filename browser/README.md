@@ -32,7 +32,7 @@ the helper with `adb uninstall org.oculusgorevival.webxr`.
 
 The helper needs the Android Internet permission for a loopback socket.
 It binds only to `127.0.0.1` on a random port, opens the exported
-`com.oculus.browser/.WebVRActivity`, serves four packaged assets, then stops.
+`com.oculus.os.vrbrowserlauncher/.MainActivity`, serves four packaged assets, then stops.
 No storage permission, external server, persistent service or wake lock is
 needed. **To reload, reopen the helper**. The URL expires after the transfer
 or 30 seconds. Browser history may retain the expired URL.
@@ -71,6 +71,16 @@ have to work. `canPlayType` is only a hint. The Go firmware lists
 That limit says nothing about browser codec support or sustained stereo
 playback. There is no DRM, 180° or 360° path here.
 
+On the stock unlock image, the helper launched the page offline and the
+browser reported immersive VR support. The dedicated launcher routes
+the URL to the browser panel. Starting WebVRActivity directly from an
+external app opened the browser home page and dropped the URL. Sending
+Enter with ADB alone did not activate the button in the panel. With no
+tracked remote connected, a virtual gamepad A press at the gaze dot on
+**Enter VR** reached the immersive-session permission prompt. Aim at
+**Allow** and select it if you want to start the session. Reopening the
+helper can prompt again because a new port changes the origin.
+
 ### Host checks
 
 ```sh
@@ -90,7 +100,7 @@ From a second terminal, forward just that port and open the page.
 ```sh
 adb reverse tcp:8123 tcp:8123
 adb shell am start -a android.intent.action.VIEW -d http://127.0.0.1:8123/ \
-    -n com.oculus.browser/.WebVRActivity
+    -n com.oculus.os.vrbrowserlauncher/.MainActivity
 # After the test
 adb reverse --remove tcp:8123
 ```

@@ -184,11 +184,12 @@ multiply screenshot coordinates by `2560 / screenshot_width`.
 
 ### Loading a URL from the command line
 
-Works on any browser that registers a `VIEW` intent:
+On the stock unlocked build, send the URL to the VR browser launcher.
+Opening WebVRActivity directly can drop the URL and show the home page.
 
 ```bash
 adb shell am start -a android.intent.action.VIEW -d "https://example.com" \
-  -n com.oculus.browser/.WebVRActivity
+  -n com.oculus.os.vrbrowserlauncher/.MainActivity
 ```
 
 ---

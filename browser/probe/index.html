@@ -11,6 +11,8 @@
   button, select, input { margin: 0.2rem; font: inherit; max-width: 95% }
   button, select { padding: .6rem 1rem; border-radius: .4rem; border: 0 }
   button { background: #5ff1cf; font-weight: bold; color: #0b1728 }
+  #start { display: block; width: 100%; margin: 1rem 0; padding: 2.5rem 1rem; font-size: 1.35rem }
+  #support { color: #b6cbdc }
   button:disabled { opacity: .55 }
   :focus { outline: 4px solid #ffb967; outline-offset: 3px }
   p { margin: .6rem 0 }
@@ -19,11 +21,12 @@
   #result { color: #ffcb90 }
 </style>
 <h1><span>Go</span> · WebXR check</h1>
-<button id="start" autofocus disabled>Enter VR</button>
 <span id="support" role="status">Checking immersive VR…</span>
 <p>Aim at four orange circles using the Go controller and trigger, or look at each
-one for a second without a controller. Try a gamepad’s left stick and bottom button,
-or the arrow keys and Enter. Press Esc to exit.</p>
+one for a second without a controller.</p>
+<button id="start" autofocus disabled>Enter VR</button>
+<p>Try a gamepad’s left stick and bottom button, or the arrow keys and Enter.
+Press Esc to exit.</p>
 <fieldset>
     <legend>Optional local film instead of targets</legend>
     <input id="file" type="file" accept="video/*" aria-label="Local film">
