@@ -71,13 +71,16 @@ def main():
     args = parser.parse_args()
     if bool(args.arm) != bool(args.arm64):
         parser.error("provide both --arm and --arm64 or neither")
+    failed = False
     for bits, machine, path, lib in [(32, "ARM", args.arm, "lib"), (64, "AArch64", args.arm64, "lib64")]:
         hal = path or args.system/"vendor"/lib/"hw/vulkan.msm8996.so"
-        check(args.readelf, args.system, hal.resolve(), bits, machine)
+        try:
+            check(args.readelf, args.system, hal.resolve(), bits, machine)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            print(f"ELF{bits}: {error}", file=sys.stderr)
+            failed = True
+    return int(failed)
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        sys.exit(str(error))
+    sys.exit(main())

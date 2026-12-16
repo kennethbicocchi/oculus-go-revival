@@ -71,6 +71,27 @@ model linker namespaces, search order, runtime lookups, kernel ioctls or
 structure layouts. Don't solve missing symbols by replacing shared system
 libraries.
 
+### Static comparisons with other devices
+
+These are **offline comparisons** of pairs of `vulkan.msm8996.so` files
+against the original Go system. Dates are embedded driver build dates.
+Both ABIs had the same verdict for each pair. No candidate was loaded.
+
+| Reference tree | Date | First issue |
+|---|---|---|
+| [OnePlus 3](https://github.com/TheMuppets/proprietary_vendor_oneplus/tree/8b8001669f7597b794fc0d2ac42e0ba22b497fe0/oneplus3/proprietary/vendor) | 2017-01-10 | Passes the import check, older than stock, no multiview string |
+| [OnePlus 3](https://github.com/TheMuppets/proprietary_vendor_oneplus/tree/95228cec82014769d7147d3b23f29753f98eee1c/oneplus3/proprietary/vendor) | 2017-09-18 | Missing `atrace_end_body` |
+| [Pixel XL (marlin)](https://github.com/TheMuppets/proprietary_vendor_google_marlin/tree/1a4c79647a199313420d551b178ce4214361e96f/proprietary/vendor) | 2019-04-09 | Missing `libnativewindow.so` |
+| [Daisy blobs packaged for LG msm8996](https://github.com/TheMuppets/proprietary_vendor_lge_msm8996-common/tree/a8e1553026265d1a2a58eee4fa77a7022ed522df/proprietary/system) | 2019-11-13 | Missing `libnativewindow.so` |
+
+The Pixel and Daisy pairs import Android hardware buffer functions from
+that missing library. The [LineageOS file list](https://github.com/LineageOS/android_device_lge_msm8996-common/blob/45e3845fa4a663ee2ad9548fc590876a864ed3df/proprietary-files.txt)
+maps the latter pair from `vulkan.msm8953.so`. Matching the destination
+filename does not establish GPU support. The OnePlus control needs the
+Go's `libllvm-qgl.so`, so a partial library tree copied only from stock
+Vulkan dependencies can give a false failure. None of these comparisons
+establishes a usable upgrade.
+
 ## Run on the headset
 
 Set `ANDROID_NDK_HOME` to the NDK root. The scripts build on Linux or macOS
