@@ -39,8 +39,12 @@ The NDK r30 builds emitted a linker warning about `DT_FLAGS_1` and continued.
 | ARM64 loader | yes | true | two-view | absent |
 | ARM64 direct HAL | yes | true | two-view | absent |
 
-The density-map string in the file is a false lead on this device. These
-checks do not test other foveation paths such as VrApi's GLES integration.
+The density-map string in the file is a false lead on this device. The
+[offscreen GLES test](gles/README.md) found a working alternative on both
+ABIs. A single multiview draw with fixed QCOM texture foveation preserved
+one-pixel bars at the center of both eyes while reducing detail in the
+corners. Repeat that test alongside the Vulkan probes before changing
+drivers. A replacement must also preserve existing GLES apps and tracking.
 
 ## Check files without loading them
 
