@@ -5,9 +5,9 @@ case "${1:-status}" in
     *) echo "Usage: $0 [status|pair|build]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")"
-mkdir -p build
-javac --release 8 -d build GoRemote.java
-d8 --min-api 25 --output build/remote.jar build/GoRemote.class
+mkdir -p build/dex
+javac --release 8 -d build/dex GoRemote.java
+d8 --min-api 25 --output build/remote.jar build/dex/GoRemote*.class
 [ "$action" != build ] || exit 0
 if [ "$(adb shell getprop ro.product.device)" != pacific ]; then
     echo "Select one Oculus Go with ANDROID_SERIAL." >&2

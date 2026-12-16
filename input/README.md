@@ -14,6 +14,11 @@ mouse forwarding disabled and stop pointer tests before entering VR.
   to move, physically press the pad to click or drag, slide two fingers
   vertically to scroll. It leaves other controls to the existing driver.
 
+On one stock unlocked Go with SELinux enforcing, root ADB could set the
+cursor property, create the mouse and register it with Android. The exercise
+reported `moves=4 clicks=1 scroll=1 pressed=false`, and a separate
+`adb shell input text Test` produced `typed=4` in the test app.
+
 The host tests use synthetic HID frames. Real Bluetooth pairing, report
 delivery and pointer visibility need separate checks with each peripheral.
 Sony's supported Android versions for [DualShock 4](https://www.playstation.com/en-gb/support/hardware/ps4-pair-dualshock-4-wireless-with-pc-or-mac/)

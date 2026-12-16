@@ -50,8 +50,11 @@ The matching boot class path exposes `com.oculus.os.Controllers` and
 from the service and runs via app_process. It ships no Oculus classes.
 These methods are specific to the Go firmware.
 
-Host tests use a fake service. Real pairing and pointer delivery still
-need a Go and its remote.
+Host tests use a fake service. On one unlocked Go the status command reported
+type 0 and SEARCHING. The device log confirmed repeated 500 ms scans in
+BleRemote. Keep the main Looper running while requesting device types.
+Calling the service synchronously on the main thread timed out after 10 s.
+A scan alone does not prove a successful bond or pointer delivery.
 
 ```sh
 scripts/go-remote/run build

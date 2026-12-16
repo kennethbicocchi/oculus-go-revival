@@ -57,6 +57,16 @@ public final class GoRemote {
         Class<?> api = Class.forName("com.oculus.os.Controllers");
         Class<?> observer = Class.forName(api.getName() + "$ControllerStatusObserver");
         Object controllers = api.getConstructor(observer).newInstance((Object) null);
-        System.exit(run(controllers, "pair".equals(args[0])));
+        // The framework posts its Binder connection to the main looper.
+        // Waiting for getDeviceTypes() on that thread deadlocks until its timeout.
+        new Thread(() -> {
+            try {
+                System.exit(run(controllers, "pair".equals(args[0])));
+            } catch (Throwable e) {
+                e.printStackTrace();
+                System.exit(1);
+            }
+        }).start();
+        Class.forName("android.os.Looper").getMethod("loop").invoke(null);
     }
 }
