@@ -25,6 +25,14 @@ Sony's supported Android versions for [DualShock 4](https://www.playstation.com/
 and [DualSense](https://www.playstation.com/en-us/support/hardware/pair-dualsense-controller-bluetooth/)
 start above the Go's Android 7.1.
 
+## Selecting a panel control without a remote
+
+When VR Shell displays a white gaze dot, a gamepad A press can select the
+control underneath it. In Oculus Browser this reached the WebXR permission
+prompt using a virtual gamepad. A separate [Volume Down bridge](gaze-click/README.md)
+lets you try that button with the headset alone. Unlike padmouse it creates
+no mouse and is restricted to the shell's main activity.
+
 ## Try a Bluetooth keyboard or mouse first
 
 Use an unlocked Go with working ADB. A normal HID keyboard or mouse needs

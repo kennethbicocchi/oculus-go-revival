@@ -380,6 +380,8 @@ adb shell screencap -p /sdcard/shot.png && adb pull /sdcard/shot.png .
 
 - [Original Go remote](scripts/go-remote/README.md) queries the Oculus
   framework and can request a pairing scan without the phone app.
+- [Gaze selection](input/gaze-click/README.md) pairs the shell's white dot
+  with an optional headset button bridge.
 - [2D input](input/README.md) covers Bluetooth pairing, the hidden cursor
   property, a keyboard/mouse test app and a DualShock 4 / DualSense
   touchpad bridge. Test in a full-screen Android app first.
