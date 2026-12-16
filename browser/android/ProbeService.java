@@ -16,6 +16,12 @@ public final class ProbeService extends IntentService {
 
     @Override protected void onHandleIntent(Intent ignored) {
         try (ProbeServer server = new ProbeServer()) {
+            // On a cold boot VrShell can drop the first deep link while Home
+            // waits for an account. Start the panel first, without a URL.
+            startActivity(new Intent(Intent.ACTION_MAIN)
+                    .setClassName("com.oculus.browser", "com.oculus.browser.WebVRActivity")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            android.os.SystemClock.sleep(3500);  // worker thread only
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(server.url()))
                     .setClassName("com.oculus.os.vrbrowserlauncher", "com.oculus.os.vrbrowserlauncher.MainActivity")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

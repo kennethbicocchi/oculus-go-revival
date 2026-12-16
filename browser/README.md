@@ -31,11 +31,14 @@ and disconnect USB. Open it from there whenever you want a fresh test. Remove
 the helper with `adb uninstall org.oculusgorevival.webxr`.
 
 The helper needs the Android Internet permission for a loopback socket.
-It binds only to `127.0.0.1` on a random port, opens the exported
+It binds only to `127.0.0.1` on a random port, starts the browser panel
+and waits 3.5 seconds for it to initialize. It then opens the exported
 `com.oculus.os.vrbrowserlauncher/.MainActivity`, serves four packaged assets, then stops.
 No storage permission, external server, persistent service or wake lock is
 needed. **To reload, reopen the helper**. The URL expires after the transfer
 or 30 seconds. Browser history may retain the expired URL.
+A restored tab can briefly show a connection error. If only the home page
+appears on a slow cold start, reopen the helper once the panel is visible.
 
 ## Try it
 
