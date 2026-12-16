@@ -47,7 +47,7 @@ build. Host machine: Arch Linux (CachyOS), fish shell.
 | VR pointer / cursor | ❌ unsolved |
 | Alternative browsers | ❌ all fail, see below |
 | Library / Store / Search tabs | ❌ dead (server-side, unfixable) |
-| Magisk | ❌ does not work, see below |
+| Magisk | 30.7 tested via temporary boot on stock unlocked firmware, [see guide](scripts/magisk/README.md) |
 
 ---
 
@@ -402,29 +402,23 @@ never work, account or no account.
 
 ---
 
-## Magisk does not work here
+## Magisk on legacy system-as-root
 
-Magisk 27.0 patches `boot.img` cleanly and flashes fine. It then does nothing:
-`/data/adb/` stays empty, nothing appears in `/sbin/`, `su` does not exist.
-
-The cause is in the kernel cmdline:
+Magisk 27.0 originally appeared to patch `boot.img` cleanly, but the Go
+ignored the patched ramdisk. Its normal boot command line includes
 
 ```
 skip_initramfs rootwait ro init=/init root=/dev/sde21
 ```
 
-**`skip_initramfs`** tells the kernel to ignore the ramdisk and mount the
-system partition directly as root. The ramdisk Magisk patches is never loaded.
-This is legacy system-as-root, not a SELinux or version problem.
+The bootloader supplies `skip_initramfs`. Keep it visible to Magisk.
+Magisk's **LEGACYSAR** patch changes how the kernel interprets the
+argument, so it loads the ramdisk and lets magiskinit mount the system.
 
-Untried theoretical fix: strip `skip_initramfs` from the cmdline with
-`magiskboot`. Risky — the entire boot is built around mounting `sde21`
-directly. Back up `boot_b` first.
-
-**You do not need Magisk** for anything in this repo. The `sepolicy.unlocked`
-swap covers the SELinux side, and flashing covers the write side.
-
----
+The [Magisk preparation and test guide](scripts/magisk/README.md) covers
+the exact stock OTA, Magisk 30.7, staging its environment, checking backups
+and trying a temporary boot. Magisk is optional for the tools here.
+This procedure targets an unmodified system, before any sysmod edits.
 
 ## Device reference
 
