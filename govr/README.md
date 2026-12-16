@@ -1,5 +1,7 @@
 # GoVR — the Oculus Go as a wired PC-VR headset on Linux
 
+For local stereo movies without the PC server, see [Go Cinema](cinema/README.md), an experimental standalone player.
+
 GoVR turns an unlocked Oculus Go (MH-A32, Android 7.1) into a **USB-tethered headset for a Linux
 PC**, while keeping the Go's own VR compositor, timewarp and sensor stack. The PC does the heavy
 work (rendering, NVENC encoding); the Go decodes, reprojects with its native timewarp and plays
