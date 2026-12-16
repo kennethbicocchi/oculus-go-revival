@@ -428,6 +428,10 @@ swap covers the SELinux side, and flashing covers the write side.
 
 ## Device reference
 
+For the stock Qualcomm graphics libraries and a process-local comparison
+tool for ARMv7 and ARM64, see [Comparing Vulkan drivers](vulkan/README.md).
+
+
 ```
 Model            MH-A32 (32 GB)        Codename    pacific
 FCC ID           2AGOZMH-A             USB id      2833:0082
