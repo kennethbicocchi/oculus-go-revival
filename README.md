@@ -44,7 +44,7 @@ build. Host machine: Arch Linux (CachyOS), fish shell.
 | **Taps via `adb shell input tap`** (fullscreen apps only) | ✅ |
 | **PC desktop, SteamVR games and VR video over USB** ([GoVR](govr/README.md)) | ✅ |
 | **Headset kept awake without wearing it** (VrPowerManager automation intents, see GoVR) | ✅ |
-| VR pointer / cursor | ❌ unsolved |
+| VR pointer / cursor | [2D cursor and gaze selection tested](input/README.md), tracked pairing unverified |
 | Alternative browsers | ❌ all fail, see below |
 | Library / Store / Search tabs | ❌ dead (server-side, unfixable) |
 | Magisk | ❌ does not work, see below |

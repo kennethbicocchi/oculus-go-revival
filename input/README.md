@@ -19,8 +19,12 @@ cursor property, create the mouse and register it with Android. The exercise
 reported `moves=4 clicks=1 scroll=1 pressed=false`, and a separate
 `adb shell input text Test` produced `typed=4` in the test app.
 
-The host tests use synthetic HID frames. Real Bluetooth pairing, report
-delivery and pointer visibility need separate checks with each peripheral.
+A second test used Magisk 30.7 to set the cursor property at boot.
+A capture of the exercise showed the Android arrow over the app's green
+ring. Removing the test module and rebooting restored the stock value.
+
+The host tests use synthetic HID frames. Real Bluetooth pairing and report
+delivery need separate checks with each peripheral.
 Sony's supported Android versions for [DualShock 4](https://www.playstation.com/en-gb/support/hardware/ps4-pair-dualshock-4-wireless-with-pc-or-mac/)
 and [DualSense](https://www.playstation.com/en-us/support/hardware/pair-dualsense-controller-bluetooth/)
 start above the Go's Android 7.1.
@@ -78,6 +82,33 @@ keyboard keys for a keyboard. To check live events from a specific node, use
 test key only and stop with Ctrl+C before typing anything private. A connected
 Bluetooth profile alone does not demonstrate input. A device recognized by
 Android can still be routed to another window.
+
+## Optional cursor setting at boot
+
+For an existing Magisk installation only, [cursor](cursor/) contains
+a minimal module with the tested property. There are no scripts or
+binaries in the module. This affects Android pointer visibility across
+apps. It does not prevent VR Shell from receiving mouse input. Disconnect
+mice before entering VR. To install on a Go with root ADB from the project
+root, first verify that Magisk is running and the module ID is unused.
+
+```sh
+adb root
+adb wait-for-device
+adb shell 'magisk -v && test -d /data/adb/modules && mkdir /data/adb/modules/go_cursor' &&
+    adb push input/cursor/module.prop input/cursor/system.prop /data/adb/modules/go_cursor/ &&
+    adb reboot
+```
+
+After the reboot, `adb shell getprop debug.sf.show_pointer` should say
+`1`. To undo the change, remove **Oculus Go Android cursor** in Magisk and
+reboot, or run
+
+```sh
+adb root
+adb wait-for-device
+adb shell touch /data/adb/modules/go_cursor/remove && adb reboot
+```
 
 ## Build and test the 2D app
 
