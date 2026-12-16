@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include "screen.h"
 #include "layout.h"
+#include "point.h"
 #include "VrApi_Input.h"
 
 namespace {
@@ -36,11 +37,13 @@ struct Cinema {
     ovrTextureSwapChain* video = nullptr;
     std::vector<std::string> names;
     ScreenParams screen;
-    jmethodID prepare, movieSize, attach, control, release, failed;
+    jmethodID prepare, movieSize, attach, control, release, status;
     int selected = 0, width = 0, height = 0;
     bool resumed = false, center = true, loading = false;
     float yaw = 0;
     uint32_t previous = 0;
+    Target target = Target::None;
+    bool tracked = false;
     long long frame = 0;
     Layout layout = Mono;
     double hideAt = 0;
@@ -60,9 +63,17 @@ struct Cinema {
             return;
         }
         std::string text = title + "   " + std::to_string(selected+1) + "/" + std::to_string(names.size());
+        if (tracked) {
+            auto row = [&](Target t) { return target == t ? "\n▸" : "\n"; };
+            text += row(Target::Film) + std::string("Next   •   ") + names[selected];
+            text += row(Target::Play) + std::string("Play");
+            text += row(Target::Format) + std::string("Format   •   ") + labels[layout];
+            panel.SetText(text + "\nAim and pull trigger");
+            return;
+        }
         for (int i = std::max(0, selected-1); i <= std::min((int)names.size()-1, selected+1); ++i)
             text += (i == selected ? "\n▸" : "\n") + names[i];
-        panel.SetText(text + "\n" + labels[layout] + "\n↑↓ Film    ←→ Format\nA or trigger to play\nPad click for next film");
+        panel.SetText(text + "\n" + labels[layout] + "\n↑↓ Film    ←→ Format\nPlay   A / Trigger / Vol +\nVol −   Next film\nHold Vol −   Format");
     }
 
     void init() {
@@ -75,7 +86,7 @@ struct Cinema {
         attach = e->GetMethodID(cls, "attachMovie", "(Landroid/view/Surface;)V");
         control = e->GetMethodID(cls, "controlMovie", "(I)V");
         release = e->GetMethodID(cls, "releaseMovie", "()V");
-        failed = e->GetMethodID(cls, "movieFailed", "()Z");
+        status = e->GetMethodID(cls, "movieStatus", "()I");
         e->DeleteLocalRef(cls);
     }
 
@@ -192,18 +203,40 @@ struct Cinema {
 
     void remote() {
         uint32_t down = 0;
+        bool aiming = false;
+        Target next = Target::None;
         ovrInputCapabilityHeader caps{};
         for (int i = 0; vrapi_EnumerateInputDevices(vr, i, &caps) >= 0; ++i) {
             if (caps.Type != ovrControllerType_TrackedRemote) continue;
             ovrInputStateTrackedRemote state{};
             state.Header.ControllerType = caps.Type;
-            if (vrapi_GetCurrentInputState(vr, caps.DeviceID, &state.Header) >= 0)
-                down |= state.Buttons;
+            if (vrapi_GetCurrentInputState(vr, caps.DeviceID, &state.Header) < 0) continue;
+            down |= state.Buttons;
+            if (video || loading || aiming) continue;
+            ovrTracking hand{};
+            if (vrapi_GetInputTrackingState(vr, caps.DeviceID, 0.0, &hand) < 0 ||
+                !(hand.Status & VRAPI_TRACKING_STATUS_ORIENTATION_TRACKED)) continue;
+            auto head = vrapi_GetPredictedTracking2(vr, vrapi_GetTimeInSeconds());
+            auto h = ovrMatrix4f_CreateFromQuaternion(&head.HeadPose.Pose.Orientation);
+            auto inv = ovrMatrix4f_Transpose(&h);
+            auto r = ovrMatrix4f_CreateFromQuaternion(&hand.HeadPose.Pose.Orientation);
+            auto m = ovrMatrix4f_Multiply(&inv, &r);
+            next = pointAtMenu(-m.M[0][2], -m.M[1][2], -m.M[2][2]);
+            aiming = true;
+        }
+        if (aiming != tracked || target != next) {
+            tracked = aiming;
+            target = next;
+            if (!loading && !video) menu();
         }
         uint32_t pressed = down & ~previous;
         previous = down;
         if (pressed & ovrButton_Back) key(AKEYCODE_BACK);
-        else if (pressed & (ovrButton_A | ovrButton_Trigger)) key(AKEYCODE_BUTTON_A);
+        else if (pressed & (ovrButton_A | ovrButton_Trigger)) {
+            if (!tracked || target == Target::Play) key(AKEYCODE_BUTTON_A);
+            else if (target == Target::Film) key(AKEYCODE_DPAD_DOWN);
+            else if (target == Target::Format) key(AKEYCODE_M);
+        }
         else if (pressed & ovrButton_Enter) key(video ? AKEYCODE_M : AKEYCODE_DPAD_DOWN);
     }
 
@@ -241,8 +274,10 @@ struct Cinema {
     void draw() {
         remote();
         if (loading) checkReady();
-        if (video && frame % 30 == 0 && java.Env->CallBooleanMethod(java.ActivityObject, failed)) {
-            stop(); menu("Playback failed");
+        if (video && frame % 15 == 0) {
+            int result = java.Env->CallIntMethod(java.ActivityObject, status);
+            if (error()) result = -1;
+            if (result) { stop(); menu(result > 0 ? "Go Cinema" : "Playback failed"); }
         }
         if (hideAt && NowSeconds() >= hideAt) { panel.SetText(""); hideAt = 0; }
         const double time = vrapi_GetPredictedDisplayTime(vr, ++frame);
@@ -281,7 +316,16 @@ int32_t input(android_app* a, AInputEvent* event) {
     auto& c = *static_cast<Cinema*>(a->userData);
     if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY) {
         const auto code = AKeyEvent_getKeyCode(event);
-        if (code == AKEYCODE_VOLUME_UP || code == AKEYCODE_VOLUME_DOWN) return 0;
+        if (code == AKEYCODE_VOLUME_UP || code == AKEYCODE_VOLUME_DOWN) {
+            if (c.video || c.loading || c.names.empty()) return 0;
+            if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_UP &&
+                !(AKeyEvent_getFlags(event) & AKEY_EVENT_FLAG_CANCELED)) {
+                const auto held = AKeyEvent_getEventTime(event) - AKeyEvent_getDownTime(event);
+                if (code == AKEYCODE_VOLUME_UP) c.key(AKEYCODE_ENTER);
+                else c.key(held >= 450000000 ? AKEYCODE_DPAD_RIGHT : AKEYCODE_DPAD_DOWN);
+            }
+            return 1;
+        }
         if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN && !AKeyEvent_getRepeatCount(event))
             c.key(code);
         return 1;

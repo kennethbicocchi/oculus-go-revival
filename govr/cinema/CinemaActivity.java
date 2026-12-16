@@ -22,6 +22,7 @@ public final class CinemaActivity extends android.app.NativeActivity {
     private volatile MediaPlayer player;
     private volatile MediaPlayer prepared;
     private volatile MediaPlayer failed;
+    private volatile MediaPlayer completed;
 
     public static void renderText(String text, int w, int h, ByteBuffer out) {
         PanelText.renderText(text, w, h, out);
@@ -49,6 +50,7 @@ public final class CinemaActivity extends android.app.NativeActivity {
         releaseMovie();
         player = new MediaPlayer();
         player.setOnPreparedListener(source -> prepared = source);
+        player.setOnCompletionListener(source -> completed = source);
         player.setOnErrorListener((source, what, extra) -> {
             Log.e("GoCinema", "MediaPlayer error " + what + "/" + extra);
             failed = source;
@@ -91,10 +93,14 @@ public final class CinemaActivity extends android.app.NativeActivity {
         }
     }
 
-    public boolean movieFailed() { return failed != null && failed == player; }
+    public int movieStatus() {
+        if (player == null) return 0;
+        if (failed == player) return -1;
+        return completed == player ? 1 : 0;
+    }
 
     public void releaseMovie() {
         if (player != null) player.release();
-        player = failed = prepared = null;
+        player = failed = prepared = completed = null;
     }
 }

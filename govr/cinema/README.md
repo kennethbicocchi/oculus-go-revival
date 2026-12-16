@@ -9,7 +9,8 @@ with GoVR. It requires no network, storage permission, streaming server or accou
 menu accepted D-pad and Enter events, and MediaPlayer opened
 `OMX.qcom.video.decoder.hevc` for the six-second test below. A headset
 capture confirmed red in the left view and green in the right. This is a
-small synthetic file. Sustained playback, audio sync and physical controller
+small synthetic file. Injected key events also exercised the volume-button
+menu, and the film list returned automatically at the end. Sustained playback, audio sync and physical controller
 delivery still need tests.
 The Go's unlocked firmware lists a Qualcomm HEVC decoder in
 `/system/etc/media_codecs.xml`. The advertised maximum size of 4096×2160
@@ -61,6 +62,18 @@ deletes its movie folder.** Keep the originals elsewhere.
 | Recenter | Up/down | — |
 | Return to list or exit | Esc, B or Back | Back |
 
+**With just the headset**, tap Volume Down to advance in the film list.
+Hold it for at least 450 ms and release to change format. Tap Volume Up
+to play. Volume buttons retain their normal function during playback.
+The app returns to the list at the end of a movie. Pausing and resuming
+mid-film still need another input.
+
+**With a tracked Go remote**, the menu highlights the row under the
+controller's forward ray. Aim at Next, Play or Format and pull the trigger.
+A missing tracking pose restores the button-only controls in the table.
+The pointer is specific to this player. The angular hit test is covered
+by host tests. Physical alignment and pairing still need a working remote.
+
 The screen starts centered on your view. Playback pauses when the app
 leaves VR. Press play to resume. The default is mono. Half side-by-side
 (SBS) and half top/bottom keep the encoded aspect ratio per eye. Full
@@ -71,6 +84,7 @@ Left goes first. Additional modes are 360°, 360° top/bottom and 180° SBS.
 
 ```sh
 c++ -std=c++17 govr/cinema/layout_test.cpp -o /tmp/layout-test && /tmp/layout-test
+c++ -std=c++17 govr/cinema/point_test.cpp -o /tmp/point-test && /tmp/point-test
 ```
 
 To create a six-second full SBS test file with ffmpeg and libx265, run
