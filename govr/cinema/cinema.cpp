@@ -62,7 +62,7 @@ struct Cinema {
         std::string text = title + "   " + std::to_string(selected+1) + "/" + std::to_string(names.size());
         for (int i = std::max(0, selected-1); i <= std::min((int)names.size()-1, selected+1); ++i)
             text += (i == selected ? "\n▸" : "\n") + names[i];
-        panel.SetText(text + "\n" + labels[layout] + "\nUp/down: film    Left/right: format\nTrigger or A: play    Pad click: next");
+        panel.SetText(text + "\n" + labels[layout] + "\n↑↓ Film    ←→ Format\nA or trigger to play\nPad click for next film");
     }
 
     void init() {

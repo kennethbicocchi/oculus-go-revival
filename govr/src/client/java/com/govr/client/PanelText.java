@@ -6,6 +6,8 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import java.nio.ByteBuffer;
 
 public final class PanelText {
@@ -23,7 +25,7 @@ public final class PanelText {
       Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
       bg.setColor(Color.argb(215, 20, 24, 32));
       c.drawRoundRect(new RectF(4, 4, w - 4, h - 4), 36, 36, bg);
-      Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+      TextPaint p = new TextPaint(Paint.ANTI_ALIAS_FLAG);
       p.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
       float size = Math.min(h / (lines.length + 1.2f) * 0.72f, 64f);
       p.setTextSize(size);
@@ -37,6 +39,7 @@ public final class PanelText {
           c.drawRoundRect(new RectF(40, y - size * 1.05f, w - 40, y + size * 0.35f), 14, 14, hl);
         }
         p.setColor(selected ? Color.WHITE : Color.argb(255, 225, 230, 238));
+        line = TextUtils.ellipsize(line, p, w - 104, TextUtils.TruncateAt.END).toString();
         float tw = p.measureText(line);
         c.drawText(line, Math.max(48, (w - tw) / 2f), y, p);
         y += lineH;

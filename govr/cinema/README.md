@@ -5,8 +5,12 @@ MediaPlayer for decoding, audio and timing, and gives the decoder a VrApi
 surface for both eyes. It shares the [curved screen, sphere and menu](../src/client/jni/screen.h)
 with GoVR. It requires no network, storage permission, streaming server or account.
 
-**Experimental.** The API 25 APK builds, and eye cropping has host tests.
-Playback, pause/resume and hardware controller delivery still need headset tests.
+**Experimental.** On one stock unlocked Go, VrApi entered 72 Hz mode, the
+menu accepted D-pad and Enter events, and MediaPlayer opened
+`OMX.qcom.video.decoder.hevc` for the six-second test below. A headset
+capture confirmed red in the left view and green in the right. This is a
+small synthetic file. Sustained playback, audio sync and physical controller
+delivery still need tests.
 The Go's unlocked firmware lists a Qualcomm HEVC decoder in
 `/system/etc/media_codecs.xml`. The advertised maximum size of 4096×2160
 does not guarantee a particular codec profile, bitrate, audio track or frame
