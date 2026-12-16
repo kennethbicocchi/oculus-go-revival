@@ -47,7 +47,7 @@ build. Host machine: Arch Linux (CachyOS), fish shell.
 | VR pointer / cursor | ❌ unsolved |
 | Alternative browsers | ❌ all fail, see below |
 | Library / Store / Search tabs | ❌ dead (server-side, unfixable) |
-| Magisk | 30.7 tested via temporary boot on stock unlocked firmware, [see guide](scripts/magisk/README.md) |
+| Magisk | 30.7 boot and module tested on stock unlocked firmware, [see guide](scripts/magisk/README.md) |
 
 ---
 

@@ -137,11 +137,19 @@ it shows the installed version. Run `adb unroot`, `adb wait-for-device`, then `a
 for uid 2000 before testing `adb shell su -c id`. Approve the manager
 prompt on the headset only if desired. A hidden prompt can prevent this
 test even with the daemon running. Root ADB alone proves nothing about
-Magisk. A factory reset removes the staged environment. Module overlays
-are untested and the stock kernel lacks `CONFIG_OVERLAY_FS`.
+Magisk. A factory reset removes the staged environment. The stock kernel lacks `CONFIG_OVERLAY_FS`. A basic Magisk
+module still worked in the test below.
 
-A normal reboot ends a temporary boot. If you manually flashed a test
-image and need to revert, return to the bootloader with Volume Down and
+A normal reboot ends a temporary boot. For a persistent install, first
+verify a successful temporary boot, matching backups, the unlocked state
+and current slot with `fastboot oem device-info` and `fastboot getvar current-slot`.
+Flashing the wrong partition or a bad candidate can prevent startup.
+On the test headset only, the slot reported `_b`, so the commands were
+`fastboot flash boot_b candidate/boot-magisk.img` and `fastboot reboot`.
+Leave the other slot and both system partitions alone. Check boot completion,
+the slot and Magisk again after a normal restart.
+
+If you need to revert, return to the bootloader with Volume Down and
 Power. Compare `fastboot getvar current-slot` with `backup/slot` and
 confirm which partition you changed. **Only restore that boot partition**
 from your full backup. For example, if it was `boot_b`, use
@@ -164,5 +172,16 @@ ADB, `/sbin/su -c id` changed the SELinux context from `u:r:su:s0` to
 `u:r:magisk:s0`. From the ordinary shell the manager opened
 SuRequestActivity, but the prompt timed out, leaving a denial for the
 shell. This is distinct from granting root to an app. Check the manager's
-Superuser tab before retrying. No automatic grants or module overlays were
-tested.
+Superuser tab before retrying. No automatic grants were enabled.
+
+The same image also survived multiple normal boots after flashing only
+`boot_b`. Reading back the image prefix matched the candidate byte for
+byte. The boot log included read-only `lsetxattr` warnings for files such
+as `/sbin/adbd`. ADB, the daemon, the manager and VrApi remained usable.
+This test used a single temporary module with `module.prop`, a
+`system.prop` setting `debug.sf.show_pointer=1` and a plain text marker
+under `system/etc/`. The property and marker appeared after reboot and a
+virtual mouse had a visible cursor in a 2D app. Creating the module's
+`remove` file and rebooting restored the property to zero, removed the
+marker and left Magisk active. Third-party modules and firmware updates
+remain untested.
