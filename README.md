@@ -376,7 +376,17 @@ inside WebXR sessions or native VR apps.
 adb shell screencap -p /sdcard/shot.png && adb pull /sdcard/shot.png .
 ```
 
-### Still missing: a VR pointer
+### Controller and mouse experiments
+
+- [Original Go remote](scripts/go-remote/README.md) queries the Oculus
+  framework and can request a pairing scan without the phone app.
+- [2D input](input/README.md) covers Bluetooth pairing, the hidden cursor
+  property, a keyboard/mouse test app and a DualShock 4 / DualSense
+  touchpad bridge. Test in a full-screen Android app first.
+
+These paths need hardware validation. A mouse does not supply a VR ray.
+
+### Earlier attempts at a VR pointer
 
 - **`sendevent` / `/dev/input`** — the Oculus controller has no device node.
   `getevent -pl` lists only onboard hardware. Writes to `event1`
