@@ -25,6 +25,23 @@ exposed on the Adreno 530. No newer HAL has been verified here.
 distinguishes Freedreno GL support from Turnip's Vulkan hardware support.
 Turnip doesn't target A5xx.
 
+### Measurements on one stock unlocked Go
+
+All four paths below ran as the unprivileged ADB shell on build
+`20480400000200000`, with SELinux enforcing. The stock Adreno 530 reported
+device ID `0x5030004`, driver version `0x80189000` and Vulkan **1.0.87**.
+The NDK r30 builds emitted a linker warning about `DT_FLAGS_1` and continued.
+
+| Path | Properties2 | Multiview feature | Render pass | EXT fragment density map |
+|---|---|---|---|---|
+| ARMv7 loader | yes | true | two-view | absent |
+| ARMv7 direct HAL | yes | true | two-view | absent |
+| ARM64 loader | yes | true | two-view | absent |
+| ARM64 direct HAL | yes | true | two-view | absent |
+
+The density-map string in the file is a false lead on this device. These
+checks do not test other foveation paths such as VrApi's GLES integration.
+
 ## Check files without loading them
 
 Use a stock extracted system directory or pull the libraries from the Go.
