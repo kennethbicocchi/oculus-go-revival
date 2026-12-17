@@ -22,8 +22,8 @@ temp=$(mktemp -d "$out/work.XXXXXX")
 trap 'rm -rf "$temp"' EXIT
 lib="$temp/lib/arm64-v8a"
 mkdir -p "$lib" "$temp/classes"
-"$llvm/aarch64-linux-android25-clang" -O2 -fPIC -c "$glue/android_native_app_glue.c" -o "$temp/glue.o"
-"$llvm/aarch64-linux-android25-clang++" -std=c++17 -O2 -Wall -fPIC -shared -static-libstdc++ \
+"$llvm/aarch64-linux-android25-clang" -mcpu=kryo -O2 -fPIC -c "$glue/android_native_app_glue.c" -o "$temp/glue.o"
+"$llvm/aarch64-linux-android25-clang++" -mcpu=kryo -std=c++17 -O2 -Wall -fPIC -shared -static-libstdc++ \
     -I"$glue" -I"$sdk/Include" -I../src/client/jni cinema.cpp "$temp/glue.o" \
     -L"$vr" -lvrapi -lEGL -lGLESv3 -llog -landroid -Wl,--no-undefined -o "$lib/libcinema.so"
 cp "$vr/libvrapi.so" "$lib/"

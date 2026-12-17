@@ -1,6 +1,8 @@
 package org.gorevival.cinema;
 
 import android.media.MediaPlayer;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.os.Environment;
 import android.util.Log;
 import android.view.Surface;
@@ -19,6 +21,7 @@ public final class CinemaActivity extends android.app.NativeActivity {
     }
 
     private File[] movies = new File[0];
+    private int milliFps;
     private volatile MediaPlayer player;
     private volatile MediaPlayer prepared;
     private volatile MediaPlayer failed;
@@ -45,9 +48,50 @@ public final class CinemaActivity extends android.app.NativeActivity {
         return names;
     }
 
+    // KEY_FRAME_RATE may be an integer, a float or absent. Timestamps also
+    // distinguish fractional cadences. Sort PTS to tolerate reordered B frames.
+    private static int frameRate(File file) {
+        MediaExtractor extractor = new MediaExtractor();
+        int hint = 0;
+        try (FileInputStream in = new FileInputStream(file)) {
+            extractor.setDataSource(in.getFD());
+            for (int i = 0; i < extractor.getTrackCount(); i++) {
+                MediaFormat f = extractor.getTrackFormat(i);
+                String mime = f.getString(MediaFormat.KEY_MIME);
+                if (mime == null || !mime.startsWith("video/")) continue;
+                if (f.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                    try { hint = Math.round(1000f * f.getFloat(MediaFormat.KEY_FRAME_RATE)); }
+                    catch (ClassCastException e) { hint = 1000 * f.getInteger(MediaFormat.KEY_FRAME_RATE); }
+                }
+                if (hint > 0) return hint;
+                extractor.selectTrack(i);
+                long[] times = new long[25];
+                int n = 0;
+                while (n < times.length && extractor.getSampleTime() >= 0) {
+                    times[n++] = extractor.getSampleTime();
+                    if (!extractor.advance()) break;
+                }
+                if (n >= 5) {
+                    Arrays.sort(times, 0, n);
+                    for (int j = 0; j < n - 1; j++) times[j] = times[j + 1] - times[j];
+                    Arrays.sort(times, 0, n - 1);
+                    long interval = times[(n - 1) / 2];
+                    if (interval > 0) return Math.round(1_000_000_000f / interval);
+                }
+                break;
+            }
+        } catch (Exception e) {
+            Log.w("GoCinema", "Frame rate unavailable", e);
+        } finally {
+            extractor.release();
+        }
+        return hint;
+    }
+
     // Local files only. Use the fd overload so mediaserver doesn't need directory access.
     public boolean prepareMovie(int index) {
         releaseMovie();
+        milliFps = frameRate(movies[index]);
         player = new MediaPlayer();
         player.setOnPreparedListener(source -> prepared = source);
         player.setOnCompletionListener(source -> completed = source);
@@ -72,7 +116,7 @@ public final class CinemaActivity extends android.app.NativeActivity {
         if (prepared != player) return null;
         int width = player.getVideoWidth(), height = player.getVideoHeight();
         if (width > 0 && height > 0 && width <= 4096 && height <= 2160)
-            return new int[]{width, height};
+            return new int[]{width, height, milliFps};
         return new int[0];
     }
 

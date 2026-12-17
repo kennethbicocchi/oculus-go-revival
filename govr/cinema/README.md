@@ -50,6 +50,38 @@ with no subfolders. The app lists MP4, M4V, MKV and WebM files. Return to
 the film list and reopen the app to refresh it. **Uninstalling the app also
 deletes its movie folder.** Keep the originals elsewhere.
 
+## Film cadence
+
+Cinema asks VrApi for 72 Hz for 24 or 23.976 fps material, and 60 Hz for
+30 or 29.97 fps. It reads the first video track's frame rate or estimates
+it from up to 25 sorted presentation timestamps when metadata is absent.
+For other rates it minimizes the distance to an integer number of display
+ticks per source frame. Unknown rates and ties select 60 Hz. A resume
+reapplies the request. Playback speed and audio stay under MediaPlayer
+control, so fractional or variable rates can still have uneven repeats.
+
+These short playback checks on an unlocked Go agreed in both VrApi's
+reported refresh rate and `/sys/class/graphics/fb0/dynamic_fps`.
+
+| Test film | Layout and video | fps | Hz |
+|---|---|---:|---:|
+| [Big Buck Bunny 3D](https://bbb3d.renderfarming.net/download.html), Blender Foundation | 1920×2160 full top/bottom, AVC and a 75 s HEVC excerpt | 30 | 60 |
+| [Moana, trailer 2](https://thedigitaltheater.com/moana-2026/) | 1920×804 half SBS, HEVC | 24 | 72 |
+| [The Mandalorian and Grogu, trailer 4](https://thedigitaltheater.com/the-mandalorian-and-grogu-2026/) | 1920×804 half SBS, HEVC | 24 | 72 |
+
+The trailer tests used local 8-bit HEVC Main transcodes with stereo AAC.
+No films are bundled. For a local 24 fps SBS trailer with a supported
+audio track, preserve its original frame rate and stereo packing with
+
+```sh
+ffmpeg -i trailer.mkv -map 0:v:0 -map 0:a:0 -vf setsar=1 -c:v libx265 \
+  -pix_fmt yuv420p -crf 20 -tag:v hvc1 -c:a aac -ac 2 -b:a 192k trailer.mp4
+```
+
+Check the chosen format in the menu. Search `adb logcat -s GoVR` for
+`Cinema started` and `Cinema observed refresh`. A matching panel rate
+alone does not establish that every decoded frame arrived on time.
+
 ## Controls
 
 | Action | Keyboard or gamepad | Go remote |
@@ -83,6 +115,7 @@ Left goes first. Additional modes are 360°, 360° top/bottom and 180° SBS.
 ## Verify
 
 ```sh
+c++ -std=c++17 govr/cinema/cadence_test.cpp -o /tmp/cadence-test && /tmp/cadence-test
 c++ -std=c++17 govr/cinema/layout_test.cpp -o /tmp/layout-test && /tmp/layout-test
 c++ -std=c++17 govr/cinema/point_test.cpp -o /tmp/point-test && /tmp/point-test
 ```

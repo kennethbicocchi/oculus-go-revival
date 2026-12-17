@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include "screen.h"
 #include "layout.h"
+#include "cadence.h"
 #include "point.h"
 #include "VrApi_Input.h"
 
@@ -44,7 +45,13 @@ struct Cinema {
     uint32_t previous = 0;
     Target target = Target::None;
     bool tracked = false;
-    long long frame = 0;
+    long long frame = 0, reportRate = 0;
+    int rate = 60;
+    void applyRate() {
+        auto result = vrapi_SetDisplayRefreshRate(vr, float(rate));
+        LOGI("Cinema refresh request=%d result=%d", rate, result);
+        reportRate = frame + 60;
+    }
     Layout layout = Mono;
     double hideAt = 0;
     int previousX = 0, previousY = 0;
@@ -148,19 +155,21 @@ struct Cinema {
         if (error()) { stop(); menu("Cannot decode film"); return; }
         if (!dims) return;
         loading = false;
-        if (e->GetArrayLength(dims) != 2) {
+        if (e->GetArrayLength(dims) != 3) {
             e->DeleteLocalRef(dims);
             stop(); menu("Unsupported movie"); return;
         }
-        jint size[2];
-        e->GetIntArrayRegion(dims, 0, 2, size);
+        jint size[3];
+        e->GetIntArrayRegion(dims, 0, 3, size);
         e->DeleteLocalRef(dims);
         width = size[0]; height = size[1];
         video = vrapi_CreateAndroidSurfaceSwapChain(width, height);
         if (!video) { stop(); menu("Cannot create surface"); return; }
+        rate = refreshHz(size[2]);
+        applyRate();
         e->CallVoidMethod(java.ActivityObject, attach, vrapi_GetTextureSwapChainAndroidSurface(video));
         if (error()) { stop(); menu("Playback failed"); return; }
-        LOGI("Cinema started %dx%d", width, height);
+        LOGI("Cinema started %dx%d fps=%.3f", width, height, size[2] / 1000.0);
         center = true;
         panel.SetText("");
     }
@@ -252,7 +261,7 @@ struct Cinema {
             vr = vrapi_EnterVrMode(&p);
             if (!vr) { LOGE("Cinema: failed to enter VR"); ANativeActivity_finish(app->activity); }
             else {
-                vrapi_SetDisplayRefreshRate(vr, 72.0f);
+                applyRate();
                 if (video) hideAt = NowSeconds()+2;
             }
         } else leave();
@@ -272,6 +281,10 @@ struct Cinema {
     }
 
     void draw() {
+        if (reportRate && frame >= reportRate) {
+            LOGI("Cinema observed refresh=%.2f", vrapi_GetSystemPropertyFloat(&java, VRAPI_SYS_PROP_DISPLAY_REFRESH_RATE));
+            reportRate = 0;
+        }
         remote();
         if (loading) checkReady();
         if (video && frame % 15 == 0) {
