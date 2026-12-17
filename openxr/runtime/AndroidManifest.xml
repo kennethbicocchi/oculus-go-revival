@@ -1,0 +1,16 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          package="org.gorevival.openxr" android:versionCode="1" android:versionName="0.1">
+    <uses-sdk android:minSdkVersion="25" android:targetSdkVersion="25"/>
+    <application android:allowBackup="false" android:extractNativeLibs="true"
+                 android:multiArch="true" android:label="Pacific XR (experimental)">
+        <service android:name=".RuntimeService" android:exported="true">
+            <intent-filter>
+                <action android:name="org.khronos.openxr.OpenXRRuntimeService"/>
+            </intent-filter>
+            <meta-data android:name="org.khronos.openxr.OpenXRRuntime.SoFilename"
+                       android:value="libpacificxr.so"/>
+            <meta-data android:name="org.khronos.openxr.OpenXRRuntime.MajorVersion"
+                       android:value="1"/>
+        </service>
+    </application>
+</manifest>
