@@ -1,7 +1,8 @@
 // Build against the pinned HyperXR runtime in one translation unit so we can
 // coordinate session state without changing the upstream source tree.
 #define xrNegotiateLoaderRuntimeInterface hyperNegotiate
-#include "runtime.cpp"
+#include "vk.h"
+#include "build/runtime_go.cpp"
 #undef xrNegotiateLoaderRuntimeInterface
 #include <android/log.h>
 #include "../subrect.h"
@@ -12,7 +13,11 @@ bool pacificSubmitFailed();
 XrTime pacificPrediction(XrTime previous);
 
 namespace {
+#include "vk_entries.h"
+
 constexpr ExtDesc enabled[] = {
+    {XR_KHR_VULKAN_ENABLE_EXTENSION_NAME, XR_KHR_vulkan_enable_SPEC_VERSION},
+    {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, XR_KHR_vulkan_enable2_SPEC_VERSION},
     {XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_android_create_instance_SPEC_VERSION},
     {XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME, XR_KHR_opengl_es_enable_SPEC_VERSION},
     {XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME, XR_KHR_convert_timespec_time_SPEC_VERSION}
@@ -36,17 +41,25 @@ XRAPI_ATTR XrResult XRAPI_CALL goEnumerateInstanceExtensionProperties(const char
 XRAPI_ATTR XrResult XRAPI_CALL goCreateInstance(const XrInstanceCreateInfo *ci, XrInstance *out) {
     if (!ci || !out || ci->type != XR_TYPE_INSTANCE_CREATE_INFO) return XR_ERROR_VALIDATION_FAILURE;
     if (gInstance) return XR_ERROR_LIMIT_REACHED;
+    if (ci->enabledExtensionCount && !ci->enabledExtensionNames) return XR_ERROR_VALIDATION_FAILURE;
+    bool vulkan = false, gles = false;
     for (uint32_t i = 0; i < ci->enabledExtensionCount; ++i) {
+        const char *name = ci->enabledExtensionNames[i];
+        if (!name) return XR_ERROR_VALIDATION_FAILURE;
+        if (!strcmp(name, XR_KHR_VULKAN_ENABLE_EXTENSION_NAME) ||
+            !strcmp(name, XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME)) vulkan = true;
+        if (!strcmp(name, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME)) gles = true;
         bool supported = false;
         for (const auto &ext : enabled)
             if (!strcmp(ext.name, ci->enabledExtensionNames[i])) supported = true;
         if (!supported) return XR_ERROR_EXTENSION_NOT_PRESENT;
     }
+    if (vulkan && gles) return XR_ERROR_VALIDATION_FAILURE;
     for (auto n = reinterpret_cast<const XrBaseInStructure *>(ci->next); n; n = n->next) {
         if (n->type != XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR) continue;
         auto a = reinterpret_cast<const XrInstanceCreateInfoAndroidKHR *>(n);
         XrResult r = XR_ERROR_INITIALIZATION_FAILED;
-        if (pacificActivity(static_cast<JavaVM *>(a->applicationVM), static_cast<jobject>(a->applicationActivity)))
+        if (go_vk::select(vulkan) && pacificActivity(static_cast<JavaVM *>(a->applicationVM), static_cast<jobject>(a->applicationActivity)))
             r = CreateInstance(ci, out);
         if (XR_FAILED(r)) hxp::trackerStop();
         return r;
@@ -162,6 +175,7 @@ XRAPI_ATTR XrResult XRAPI_CALL goEndFrame(XrSession h, const XrFrameEndInfo *inf
 
 XRAPI_ATTR XrResult XRAPI_CALL goGetInstanceProcAddr(XrInstance h, const char *name, PFN_xrVoidFunction *fn) {
     XrResult r = GetInstanceProcAddr(h, name, fn);
+    if (r == XR_ERROR_FUNCTION_UNSUPPORTED) return lookupVK(h, name, fn);
     if (XR_FAILED(r)) return r;
 #define REDIRECT(id) if (!strcmp(name, "xr" #id)) *fn = reinterpret_cast<PFN_xrVoidFunction>(go##id)
     REDIRECT(GetInstanceProcAddr);
@@ -174,6 +188,8 @@ XRAPI_ATTR XrResult XRAPI_CALL goGetInstanceProcAddr(XrInstance h, const char *n
     REDIRECT(PollEvent);
     REDIRECT(AttachSessionActionSets);
     REDIRECT(WaitFrame);
+    REDIRECT(AcquireSwapchainImage);
+    REDIRECT(ReleaseSwapchainImage);
     REDIRECT(EndFrame);
 #undef REDIRECT
     return r;

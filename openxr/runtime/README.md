@@ -1,4 +1,4 @@
-# An installable Go OpenXR runtime for GLES tests
+# An installable Go OpenXR runtime for GLES and Vulkan tests
 
 Three APKs exercise the Android runtime discovery path on the stock Go
 framework. The [broker](https://gitlab.freedesktop.org/monado/utilities/openxr-android-broker)
@@ -14,6 +14,10 @@ load a runtime. The test package retains its original ARM64
 local debug signature. Installing this runtime cannot repair an app's
 bundled loader.
 
+For Vulkan clients, see [OpenXR Vulkan on Oculus Go](VULKAN.md). That
+guide covers the stock VrApi Vulkan path and an experimental private
+Pixel XL driver with shared EGL images.
+
 ## Build and test
 
 Use the [direct demo's toolchain and dependency setup](../README.md#local-build)
@@ -22,7 +26,7 @@ Oculus Mobile SDK 1.35.0. [HyperXR](https://github.com/mt-VR/HyperXR/blob/f96071
 is GPLv3. VrApi is a separate proprietary SDK. Keep combined binaries
 local. No SDK, compiled runtime, broker, client or signing key is included.
 
-Use [the loader build prerequisites](../loader/README.md) too. From the
+Use Python 3 and [the loader build prerequisites](../loader/README.md) too. From the
 revival repository root run the following commands with a connected Go.
 Keep both build directories' debug keystores to update these local builds.
 
@@ -68,8 +72,8 @@ adb uninstall org.khronos.openxr.runtime_broker
   entry point. ELF `$ORIGIN` resolves the packaged sibling `libvrapi.so`.
 * [adapter.cpp](adapter.cpp) builds against HyperXR's pinned runtime source
   in one translation unit to coordinate event queues and session state.
-  It limits extension enumeration to Android instance creation, GLES and
-  timespec conversion. HyperXR still provides the core API implementation.
+  It limits extension enumeration to Android instance creation, GLES,
+  Vulkan enable/enable2 and timespec conversion. HyperXR still provides the core API implementation.
 * [pacific.cpp](../pacific.cpp) is shared with the direct demo. The
   [Khronos sample](https://github.com/KhronosGroup/OpenXR-SDK-Source/blob/release-1.1.65/src/tests/hello_xr/main.cpp)
   creates its session and swapchains before pumping Android window events.
@@ -93,7 +97,7 @@ adb uninstall org.khronos.openxr.runtime_broker
 
 ## Test scope
 
-An ARM64 run on Android 7.1.1 with broker 1.0.0 logged discovery,
+An ARM64 GLES run on Android 7.1.1 with broker 1.0.0 logged discovery,
 negotiation, a focused session, 1024×1024 eyes, nominal 60 Hz, valid
 orientation at frame 180 and a successful stereo submission. Switching to
 a 2D app after 354 submissions left VR. Returning re-entered VR in the same
@@ -102,12 +106,12 @@ again. Logs cannot
 establish motion quality, actual display cadence or OpenXR conformance.
 The runtime also builds for ARMv7. That path has no device result here.
 
-Use one XR thread, one current EGL context, one session, and
+For GLES use one XR thread, one current EGL context, one session and
 one opaque stereo projection with single-sample RGBA8 textures. The
 [packed demo](../README.md#optional-packed-stereo) also tests two eye
 rectangles sharing one wide image through the same VrApi backend.
 A nominal 1.6 m eye height and modeled neck position stand in for an
-unmeasured floor and translation. No Vulkan, texture arrays, quads,
+unmeasured floor and translation. No texture arrays, quads,
 passthrough, hand tracking, real controller bindings or haptics are
 implemented. An application must keep pumping Android and XR events.
 The sample can log VrApi's optional network-state permission check. The

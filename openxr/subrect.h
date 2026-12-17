@@ -13,6 +13,13 @@ inline bool fits(const XrRect2Di& r, uint32_t width, uint32_t height) {
            int64_t(r.offset.y) + r.extent.height <= height;
 }
 
+// The Go compositor receives upper-left images on both Vulkan paths.
+// Flip T / Q to 1 - T / Q before placing the subimage in its rectangle.
+inline void flipVulkanY(ovrMatrix4f &matrix) {
+    auto &m = matrix.M;
+    for (int j = 0; j < 4; ++j) m[1][j] = m[2][j] - m[1][j];
+}
+
 // Both XR_KHR_opengl_es_enable and VrApi use the bottom-left as origin.
 // Scope the ordinary full-eye projection to a validated subimage, preserving
 // the projective denominator Q and the SDK's depth conversion in row 3.

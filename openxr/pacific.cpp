@@ -1,7 +1,11 @@
-// Local GLES proof of concept, one Activity, one XR thread, one XR session.
+// Local GLES/Vulkan proof of concept, one Activity, one XR thread, one XR session.
 // Shared by the in-app demo and the separate broker-discoverable runtime.
 // Restrict the test to a single opaque projection with separate or packed eye images.
+#ifdef PACIFIC_VULKAN
+#include "runtime/vk.h"
+#else
 #include "hx_runtime.h"
+#endif
 #include <android/log.h>
 #include <android/native_window_jni.h>
 #include <GLES3/gl3.h>
@@ -10,6 +14,7 @@
 #include "VrApi.h"
 #include "VrApi_Helpers.h"
 #include "subrect.h"
+#include "pacing.h"
 
 #define INFO(...) __android_log_print(ANDROID_LOG_INFO, "PacificXR", __VA_ARGS__)
 #define ERR(...) __android_log_print(ANDROID_LOG_ERROR, "PacificXR", __VA_ARGS__)
@@ -32,7 +37,24 @@ struct HxSessionGfx {
 struct HxSwapchainGfx {
     ovrTextureSwapChain *chain;
     int width, height;
+#ifdef PACIFIC_VULKAN
+    go_vk::Chain vk;
+#endif
 };
+
+#ifdef PACIFIC_VULKAN
+bool pacificTransfer(HxSwapchainGfx *sc, uint32_t i, bool acquire) {
+    return go_vk::path == go_vk::Path::GLES || go_vk::transfer(sc->vk, i, acquire);
+}
+#endif
+
+static bool nativeVk() {
+#ifdef PACIFIC_VULKAN
+    return go_vk::path == go_vk::Path::Native;
+#else
+    return false;
+#endif
+}
 
 namespace {
 ovrJava activity{};
@@ -127,6 +149,7 @@ ANativeWindow *resumedWindow(JNIEnv *env) {
 }
 
 HxSessionGfx session{};
+pacific::Pacing pacing{};
 HxConfig *viewer; // owned by this test's single XR instance, cleared by trackerStop()
 
 void leave() {
@@ -188,6 +211,7 @@ bool pacificActivity(JavaVM *vm, jobject obj) {
     if (jniFailed(env) || !activity.ActivityObject) return false;
     INFO("Acquired %s", goSurfaceId ? "Activity with goXrSurface()" : "NativeActivity");
     auto parms = vrapi_DefaultInitParms(&activity);
+    if (nativeVk()) parms.GraphicsAPI = VRAPI_GRAPHICS_API_VULKAN_1;
     int status = vrapi_Initialize(&parms);
     initialized = status == VRAPI_INITIALIZE_SUCCESS;
     if (!initialized) ERR("VrApi initialization failed %d", status);
@@ -198,7 +222,7 @@ bool pacificActivity(JavaVM *vm, jobject obj) {
 // Called from xrPollEvent on the rendering thread after Android event pumping.
 // The client can create its session and allocate textures before a surface exists.
 bool pacificSyncSurface() {
-    if (!session.context || !initialized) return false;
+    if ((!session.context && !nativeVk()) || !initialized) return false;
     JNIEnv *env = envForThread();
     ANativeWindow *w = directWindow;
     if (w) ANativeWindow_acquire(w);
@@ -210,7 +234,13 @@ bool pacificSyncSurface() {
     leave();
     if (!w) return false;
     window = w;
-    auto mode = vrapi_DefaultModeParms(&activity);
+    ovrModeParmsVulkan vkMode{};
+    auto &mode = vkMode.ModeParms;
+#ifdef PACIFIC_VULKAN
+    if (nativeVk()) vkMode = vrapi_DefaultModeParmsVulkan(&activity, uintptr_t(go_vk::queue));
+    else
+#endif
+        mode = vrapi_DefaultModeParms(&activity);
     mode.Flags &= ~VRAPI_MODE_FLAG_RESET_WINDOW_FULLSCREEN;
     mode.Flags |= VRAPI_MODE_FLAG_NATIVE_WINDOW;
     mode.Display = reinterpret_cast<size_t>(session.display);
@@ -221,6 +251,7 @@ bool pacificSyncSurface() {
         ERR("vrapi_EnterVrMode failed");
         return false;
     }
+    pacing.start(session.vr, viewer);
     // Express VrApi's display time in the monotonic clock used by OpenXR.
     XrTime start = hxp::nowNs();
     double vrNow = vrapi_GetTimeInSeconds();
@@ -276,6 +307,10 @@ void loadConfig(HxConfig *c) {
     float fov = vrapi_GetSystemPropertyFloat(&activity, VRAPI_SYS_PROP_SUGGESTED_EYE_FOV_DEGREES_Y);
     float hz = vrapi_GetSystemPropertyFloat(&activity, VRAPI_SYS_PROP_DISPLAY_REFRESH_RATE);
     if (w > 0 && h > 0) { c->eyeWidthPx = w; c->eyeHeightPx = h; }
+#ifdef PACIFIC_VULKAN
+    if (go_vk::path == go_vk::Path::Shared)
+        c->eyeWidthPx = c->eyeHeightPx = go_vk::sharedExtent;
+#endif
     if (fov > 30 && fov < 150) c->fovDeg = fov;
     if (hz > 30 && hz < 100) c->refreshHz = hz;
     INFO("Eye %dx%d FOV %.2f refresh %.2f", c->eyeWidthPx, c->eyeHeightPx, c->fovDeg, c->refreshHz);
@@ -289,6 +324,9 @@ void trackerStop() {
     directWindow = nullptr;
     auto env = envForThread();
     if (initialized) vrapi_Shutdown();
+#ifdef PACIFIC_VULKAN
+    go_vk::reset();
+#endif
     initialized = false;
     if (env && activity.ActivityObject) env->DeleteGlobalRef(activity.ActivityObject);
     if (attached && activity.Vm) activity.Vm->DetachCurrentThread();
@@ -328,6 +366,21 @@ bool headPose(int64_t time, const HxConfig& config, XrPosef *out) {
 XrResult gfxCreateSession(const void *binding, HxSessionGfx **out) {
     if (!initialized) return XR_ERROR_INITIALIZATION_FAILED;
     if (session.vr) return XR_ERROR_LIMIT_REACHED;
+#ifdef PACIFIC_VULKAN
+    if (go_vk::path != go_vk::Path::GLES) {
+        auto b = static_cast<const XrGraphicsBindingVulkanKHR *>(binding);
+        if (!b || b->type != XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR)
+            return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+        session = {};
+        if (!go_vk::start(*b, session.display, session.context)) {
+            go_vk::stop();
+            return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+        }
+        INFO("Vulkan session created, waiting for resumed surface");
+        *out = &session;
+        return XR_SUCCESS;
+    }
+#endif
     auto b = static_cast<const XrGraphicsBindingOpenGLESAndroidKHR*>(binding);
     if (!b || b->type != XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR ||
         !b->context || !b->display || b->context != eglGetCurrentContext() ||
@@ -346,28 +399,51 @@ XrResult gfxCreateSession(const void *binding, HxSessionGfx **out) {
     return XR_SUCCESS;
 }
 
-void gfxDestroySession(HxSessionGfx *s) { if (s == &session) { leave(); session = {}; } }
+void gfxDestroySession(HxSessionGfx *s) {
+    if (s != &session) return;
+    leave();
+#ifdef PACIFIC_VULKAN
+    if (go_vk::path != go_vk::Path::GLES) go_vk::stop();
+#endif
+    session = {};
+}
+
+static int64_t colorFormat() {
+#ifdef PACIFIC_VULKAN
+    if (go_vk::path != go_vk::Path::GLES) return VK_FORMAT_R8G8B8A8_UNORM;
+#endif
+    return GL_RGBA8;
+}
 
 XrResult gfxEnumerateFormats(int64_t *formats, uint32_t capacity, uint32_t *count) {
     *count = 1;
     if (capacity) {
         if (!formats) return XR_ERROR_VALIDATION_FAILURE;
-        formats[0] = GL_RGBA8;
+        formats[0] = colorFormat();
     }
     return XR_SUCCESS;
 }
 
 XrResult gfxCreateSwapchain(HxSessionGfx *g, const XrSwapchainCreateInfo *ci,
                             HxSwapchainGfx **out, uint32_t *count) {
-    if (g != &session || !session.context) return XR_ERROR_SESSION_LOST;
-    if (ci->format != GL_RGBA8) return XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
+    if (g != &session || (!session.context && !nativeVk())) return XR_ERROR_SESSION_LOST;
+    if (ci->format != colorFormat()) return XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
+#ifdef PACIFIC_VULKAN
+    if (go_vk::path == go_vk::Path::Shared &&
+        (ci->width != go_vk::sharedExtent || ci->height != go_vk::sharedExtent))
+        return XR_ERROR_FEATURE_UNSUPPORTED;
+    constexpr XrSwapchainUsageFlags allowed =
+        XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+    if (go_vk::path != go_vk::Path::GLES && (ci->usageFlags & ~allowed))
+        return XR_ERROR_FEATURE_UNSUPPORTED;
+#endif
     if (ci->arraySize != 1 || ci->faceCount != 1 || ci->sampleCount != 1 ||
         ci->mipCount != 1 || ci->createFlags) return XR_ERROR_FEATURE_UNSUPPORTED;
     auto sc = static_cast<HxSwapchainGfx*>(calloc(1, sizeof(HxSwapchainGfx)));
     if (!sc) return XR_ERROR_OUT_OF_MEMORY;
     sc->width = ci->width;
     sc->height = ci->height;
-    sc->chain = vrapi_CreateTextureSwapChain3(VRAPI_TEXTURE_TYPE_2D, GL_RGBA8,
+    sc->chain = vrapi_CreateTextureSwapChain3(VRAPI_TEXTURE_TYPE_2D, nativeVk() ? ci->format : GL_RGBA8,
                                              sc->width, sc->height, 1, 3);
     if (!sc->chain || vrapi_GetTextureSwapChainLength(sc->chain) != 3) {
         ERR("Cannot create triple-buffered eye texture");
@@ -375,6 +451,19 @@ XrResult gfxCreateSwapchain(HxSessionGfx *g, const XrSwapchainCreateInfo *ci,
         free(sc);
         return XR_ERROR_RUNTIME_FAILURE;
     }
+#ifdef PACIFIC_VULKAN
+    if (go_vk::path != go_vk::Path::GLES) {
+        if (!go_vk::setup(sc->vk, sc->chain, sc->width, sc->height)) {
+            vrapi_DestroyTextureSwapChain(sc->chain);
+            go_vk::discard(sc->vk);
+            free(sc);
+            return XR_ERROR_RUNTIME_FAILURE;
+        }
+        *out = sc;
+        *count = 3;
+        return XR_SUCCESS;
+    }
+#endif
     GLint saved;
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &saved);
     for (int i = 0; i < 3; ++i) {
@@ -393,7 +482,13 @@ XrResult gfxCreateSwapchain(HxSessionGfx *g, const XrSwapchainCreateInfo *ci,
 void gfxDestroySwapchain(HxSwapchainGfx *sc) {
     if (!sc) return;
     if (session.vr && (session.last[0] == sc || session.last[1] == sc)) black(true);
+#ifdef PACIFIC_VULKAN
+    if (go_vk::queue) go_vk::drain(sc->vk);
+#endif
     vrapi_DestroyTextureSwapChain(sc->chain);
+#ifdef PACIFIC_VULKAN
+    if (go_vk::queue) go_vk::discard(sc->vk);
+#endif
     free(sc);
 }
 
@@ -402,6 +497,17 @@ XrResult gfxEnumerateImages(HxSwapchainGfx *sc, uint32_t capacity, uint32_t *cou
     *count = 3;
     if (!capacity) return XR_SUCCESS;
     if (capacity < 3 || !images) return XR_ERROR_SIZE_INSUFFICIENT;
+#ifdef PACIFIC_VULKAN
+    if (go_vk::path != go_vk::Path::GLES) {
+        auto textures = reinterpret_cast<XrSwapchainImageVulkanKHR *>(images);
+        for (int i = 0; i < 3; ++i) {
+            if (textures[i].type != XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR)
+                return XR_ERROR_VALIDATION_FAILURE;
+            textures[i].image = sc->vk.images[i].image;
+        }
+        return XR_SUCCESS;
+    }
+#endif
     auto textures = reinterpret_cast<XrSwapchainImageOpenGLESKHR*>(images);
     for (int i = 0; i < 3; ++i) {
         if (textures[i].type != XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR)
@@ -419,6 +525,9 @@ void gfxCompose(HxSessionGfx *g, const HxConfig&, const XrPosef&,
                 const HxComposeView *views, uint32_t viewCount,
                 const HxComposeQuad*, uint32_t quadCount, const HxPassthroughState& pass) {
     if (g != &session || !g->vr) return;
+#ifdef PACIFIC_VULKAN
+    if (!go_vk::ready()) { g->submitFailed = true; return; }
+#endif
     if (viewCount != 2 || quadCount || pass.on) { black(false); return; }
     predict();
     ovrLayerProjection2 layer = vrapi_DefaultLayerProjection2();
@@ -442,6 +551,10 @@ void gfxCompose(HxSessionGfx *g, const HxConfig&, const XrPosef&,
             nearZ * tanf(v.fov.angleLeft), nearZ * tanf(v.fov.angleRight),
             nearZ * tanf(v.fov.angleDown), nearZ * tanf(v.fov.angleUp), nearZ, 0);
         texture.TexCoordsFromTanAngles = ovrMatrix4f_TanAngleMatrixFromProjection(&projection);
+#ifdef PACIFIC_VULKAN
+        if (go_vk::path != go_vk::Path::GLES)
+            pacific::flipVulkanY(texture.TexCoordsFromTanAngles);
+#endif
         pacific::mapEye(layer, eye, v.rect, sc->width, sc->height);
         if (!g->stereoFrames) {
             const auto& uv = texture.TextureRect;
@@ -450,6 +563,7 @@ void gfxCompose(HxSessionGfx *g, const HxConfig&, const XrPosef&,
         }
     }
     if (submit(layer, false)) {
+        pacing.record(activity);
         g->last[0] = views[0].swapchain;
         g->last[1] = views[1].swapchain;
         if (++g->stereoFrames == 1) INFO("First stereo SubmitFrame2 accepted");

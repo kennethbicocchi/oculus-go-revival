@@ -8,6 +8,8 @@ bt=$BUILD_TOOLS
 # The adapter uses internal HyperXR session state. Detect source drift early.
 printf '%s  %s\n' 000092268b35e00ea14bf16b469bf56f5e1f76b0bfa4615c9288a516baea315f \
     "$HYPERXR/src/runtime.cpp" | shasum -a 256 -c -
+mkdir -p build
+python3 hyperxr.py "$HYPERXR/src/runtime.cpp" build/runtime_go.cpp
 for abi in arm64-v8a armeabi-v7a; do
     if [[ $abi == arm64-v8a ]]; then
         arch=aarch64-linux-android
@@ -21,7 +23,7 @@ for abi in arm64-v8a armeabi-v7a; do
     mkdir -p "$out"
     "$llvm/${arch}25-clang++" -std=c++17 -O2 "$cpu" -fPIC -shared -nostdlib++ -fno-exceptions -fno-rtti \
         -fvisibility=hidden -I"$VRAPI_HOME/Include" -I"$HYPERXR/src" -I"$HYPERXR/include" \
-        adapter.cpp ../pacific.cpp -L"$vr" -lvrapi -lEGL -lGLESv3 -llog -landroid -ldl \
+        -DPACIFIC_VULKAN adapter.cpp vk.cpp ../pacific.cpp -L"$vr" -lvrapi -lEGL -lGLESv3 -llog -landroid -ldl \
         -Wl,--no-undefined -Wl,-rpath,'$ORIGIN' -Wl,-soname,libpacificxr.so \
         -Wl,--version-script,exports.map -o "$out/libpacificxr.so"
     "$llvm/llvm-readelf" -d --dyn-syms "$out/libpacificxr.so" > "build/$abi.elf"

@@ -5,6 +5,11 @@ It includes a [loader fix for Android 7.1](loader/README.md) and a test
 using the upstream GLES `libhello_xr.so`. The official APK aborts with
 its bundled loader on API 25. Use the separately signed test APK here.
 
+The [Vulkan guide](runtime/VULKAN.md) covers the broker runtime's native
+VrApi Vulkan swapchains and private Pixel XL driver experiment.
+The [pacing comparison](pacing/README.md) includes a repeatable on-device
+test, an offline report generator and 60 and 72 Hz measurements.
+
 The optional [Java host test](host/) uses a patched Chromium 119
 XrHostActivity, a SurfaceTexture producer and the Android XR broker.
 
@@ -76,8 +81,9 @@ adb logcat -s PacificTest:I PacificXR:I
 ```
 
 The host test needs a C++17 compiler, HyperXR and VrApi headers. It
-checks asymmetric fields of view, full-image identity, cropped, stacked
-and side-by-side projections, clipping and invalid rectangle bounds.
+checks asymmetric fields of view, full-image identity for GLES, the
+Vulkan Y flip, cropped, stacked and side-by-side projections, clipping
+and invalid rectangle bounds.
 The packed client acquires, renders and releases **one** swapchain image
 per frame. Each eye specifies a different pixel rectangle. On a 2048×1024
 texture, expect normalized rectangles `(0,0,0.5,1)` and `(0.5,0,0.5,1)`.
@@ -113,7 +119,7 @@ or establish conformance. No physical headset motion was measured.
 
 ## Boundaries
 
-The test uses one thread, one opaque projection, single-sample
+The direct demo uses one thread, one opaque projection, single-sample
 images and one session at a time. Other layers, arrays,
 actions, controllers, passthrough, Vulkan and application-specific view
 offsets are outside this experiment. HyperXR can enumerate capabilities

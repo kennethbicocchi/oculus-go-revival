@@ -39,3 +39,17 @@ compares the repackaged libraries with the inputs. The upstream ARM64
 See [the runtime test](../runtime/README.md#build-and-test) for all three
 install steps. The test uses `build/hello-api25.apk`. The unmodified
 `build/official.apk` remains available as a separate negative control.
+
+## ARM64 Vulkan samples
+
+Run [vulkan.sh](vulkan.sh) after the GLES build. It verifies the signed
+Khronos 1.1.65 Vulkan release and the extracted sample library by SHA-256.
+The stock package keeps the original ARM64 Vulkan sample library intact.
+The private Pixel test package redirects its one Vulkan ELF dependency
+from `libvulkan.so` to `libgo_vk.so`. This changes a string in the pinned
+binary. The sample code and shaders stay the same. Both packages include
+the API 25 loader patch and use new application IDs and a local test
+signature. Neither is the original signed release APK.
+
+See [Vulkan setup](../runtime/VULKAN.md) for install commands and the
+private driver requirements. Keep the Pixel test build local.
