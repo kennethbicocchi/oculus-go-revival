@@ -1,4 +1,6 @@
-#include "pad.h"
+#include "gamepad.h"
+
+#include <errno.h>
 
 #include <fcntl.h>
 #include <linux/hidraw.h>
@@ -102,9 +104,137 @@ static void exercise(void) {
     close(fd);
 }
 
+// Android's Generic.kl binds the right stick to Z/RZ, leaving four signed
+// axes for the pointer. No vendor-specific .kl file or system edits needed.
+static const int keys[BUTTON_COUNT] = {
+    BTN_X, BTN_A, BTN_B, BTN_Y, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2,
+    BTN_SELECT, BTN_START, BTN_THUMBL, BTN_THUMBR, BTN_MODE, BTN_0, BTN_1
+};
+static const int axes[AXIS_COUNT] = {
+    ABS_X, ABS_Y, ABS_Z, ABS_RZ, ABS_BRAKE, ABS_GAS, ABS_HAT0X, ABS_HAT0Y,
+    ABS_RX, ABS_RY, ABS_RUDDER, ABS_WHEEL
+};
+
+static int create_gamepad(enum model model) {
+    int fd = open("/dev/uinput", O_RDWR | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) system_error("open /dev/uinput");
+    struct uinput_user_dev device = {.id = {.bustype = BUS_VIRTUAL, .version = 1}};
+    const char *name = model == DS4 ? "DS4" : model == DUALSENSE ? "DualSense" : "test";
+    snprintf(device.name, sizeof device.name, "Go Sony %s", name);
+    if (ioctl(fd, UI_SET_EVBIT, EV_KEY) || ioctl(fd, UI_SET_EVBIT, EV_ABS))
+        system_error("configure uinput gamepad");
+    for (int i = 0; i < BUTTON_COUNT; ++i)
+        if (ioctl(fd, UI_SET_KEYBIT, keys[i])) system_error("gamepad key");
+    for (int i = 0; i < AXIS_COUNT; ++i) {
+        int code = axes[i];
+        if (ioctl(fd, UI_SET_ABSBIT, code)) system_error("gamepad axis");
+        bool trigger = i == TRIGGER_L || i == TRIGGER_R;
+        int range = i >= QX ? 32767 : i >= HAT_X ? 1 : trigger ? 255 : 127;
+        device.absmin[code] = trigger ? 0 : -range;
+        device.absmax[code] = range;
+        if (i < TRIGGER_L) device.absflat[code] = 8;
+    }
+    if (write(fd, &device, sizeof device) != sizeof device || ioctl(fd, UI_DEV_CREATE))
+        system_error("create uinput gamepad");
+    fprintf(stderr, "%s created without force feedback. Hold still for 1 s, click pad to recenter.\n",
+            device.name);
+    return fd;
+}
+
+static void send_gamepad(int fd, const struct gamepad *g) {
+    struct input_event events[BUTTON_COUNT + AXIS_COUNT + 1];
+    int n = 0;
+    for (int i = 0; i < BUTTON_COUNT; ++i)
+        events[n++] = (struct input_event){.type = EV_KEY, .code = keys[i],
+                                          .value = (g->buttons >> i) & 1};
+    for (int i = 0; i < AXIS_COUNT; ++i)
+        events[n++] = (struct input_event){.type = EV_ABS, .code = axes[i], .value = g->axis[i]};
+    events[n++] = (struct input_event){.type = EV_SYN, .code = SYN_REPORT};
+    size_t size = n * sizeof *events;
+    if (write(fd, events, size) != (ssize_t)size) system_error("write gamepad");
+}
+
+// Do not expose EV_FF on Pacific. On the stock 3.18 kernel, teardown
+// with an uploaded effect can panic in uinput_dev_erase_effect.
+// A separate manual diagnostic talks only to the identified Sony pad.
+static void pulse(int fd, enum model model, bool bluetooth, bool enhanced) {
+    uint8_t data[BT_SIZE];
+    for (unsigned i = 0; i < 2; i++) {
+        uint8_t strength = i ? 0 : 80;
+        size_t n = rumble_packet(model, bluetooth, enhanced + i, strength, strength, data);
+        if (!n || write(fd, data, n) != (ssize_t)n) system_error("write rumble");
+        if (!i) usleep(90000);
+    }
+}
+
+static void print_gamepad(const struct gamepad *g) {
+    const int *a = g->axis;
+    printf("buttons=%04x sticks=%d,%d,%d,%d triggers=%d,%d hat=%d,%d "
+           "gyro=%d,%d,%d accel=%d,%d,%d q=%+.4f,%+.4f,%+.4f,%+.4f\n",
+           g->buttons, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+           g->gyro[0], g->gyro[1], g->gyro[2], g->accel[0], g->accel[1], g->accel[2],
+           a[QX]/32767., a[QY]/32767., a[QZ]/32767., a[QW]/32767.);
+}
+
+static void run_gamepad(int hid, enum model model, bool bluetooth, bool detach, bool exercise) {
+    struct pollfd fds[] = {{.fd = hid, .events = POLLIN}, {.fd = -1, .events = POLLIN}};
+    struct attitude s = {0};
+    int64_t last = milliseconds();
+    int step = 0;
+    if (hid < 0) {
+        fds[1].fd = create_gamepad(UNKNOWN);
+        fprintf(stderr, "Test gamepad. Force feedback disabled.\n");
+    }
+    while (!stopped) {
+        int ready = poll(fds, 2, 100);
+        if (stopped) break;
+        if (ready < 0) system_error("poll gamepad");
+        if ((fds[0].revents | fds[1].revents) & (POLLERR | POLLHUP | POLLNVAL))
+            fail("Gamepad disconnected.");
+        int64_t now = milliseconds();
+        if (hid < 0) {
+            if (now - last >= (exercise ? 5000 : 30000)) break;
+            // Verify the named foreground app before each injection.
+            if (exercise && step < 3 && now - last >= (step + 1) * 1000) {
+                check_focus("org.gorevival.padcheck");
+                struct gamepad test = {.axis = {[QW] = 32767}};
+                if (step == 1) {
+                    test.buttons = 1u << CROSS;
+                    test.axis[QX] = 16384;
+                    test.axis[QY] = -16384;
+                    test.axis[QZ] = 16384;
+                    test.axis[QW] = 16384;
+                }
+                send_gamepad(fds[1].fd, &test);
+                ++step;
+            }
+        } else if (now - last >= (fds[1].fd < 0 ? 5000 : 1000)) {
+            fail("No valid full gamepad reports. Check --probe and Bluetooth --enhanced.");
+        }
+        if (!(fds[0].revents & POLLIN)) continue;
+
+        uint8_t packet[128];
+        ssize_t count = read(hid, packet, sizeof packet);
+        if (count < 0) system_error("read hidraw");
+        if (!count) fail("End of input.");
+        struct gamepad g;
+        if (!read_gamepad(model, bluetooth, packet, count, &s, &g)) continue;
+        last = now;
+        if (fds[1].fd < 0) {
+            fds[1].fd = create_gamepad(model);
+            if (detach && daemon(0, 0)) system_error("daemon");
+        }
+        send_gamepad(fds[1].fd, &g);
+    }
+    if (fds[1].fd >= 0) close(fds[1].fd);
+}
+
 static void run(int hid, enum model model, bool bluetooth, int mouse,
                 const char *package, bool detach) {
     struct pointer pointer = {0};
+    struct attitude orientation = {0};
+    int64_t next_report = 0;
+    unsigned buttons = 0;
     int64_t last_valid = milliseconds(), next_check = 0;
     bool first = true, seen = false;
     struct pollfd p = {.fd = hid, .events = POLLIN};
@@ -140,6 +270,13 @@ static void run(int hid, enum model model, bool bluetooth, int mouse,
         struct change c = track(&pointer, &sample);
         bool changed = c.dx || c.dy || c.wheel || c.button_changed;
         if (mouse < 0) {
+            struct gamepad g;
+            if (read_gamepad(model, bluetooth, packet, count, &orientation, &g)
+                && (now >= next_report || buttons != g.buttons)) {
+                print_gamepad(&g);
+                next_report = now + 100;
+                buttons = g.buttons;
+            }
             if (changed)
                 printf("dx=%d dy=%d wheel=%d left=%d\n", c.dx, c.dy, c.wheel, c.pressed);
             continue;
@@ -167,21 +304,30 @@ int main(int argc, char **argv) {
         exercise();
         return 0;
     }
+    if (argc == 2 && (!strcmp(argv[1], "--check-gamepad") || !strcmp(argv[1], "--exercise-gamepad"))) {
+        bool exercise = !strcmp(argv[1], "--exercise-gamepad");
+        if (exercise) check_focus("org.gorevival.padcheck");
+        run_gamepad(-1, UNKNOWN, false, false, exercise);
+        return 0;
+    }
     bool detach = argc > 1 && !strcmp(argv[argc - 1], "--detach");
     if (detach) --argc;
     bool enhanced = argc > 1 && !strcmp(argv[argc - 1], "--enhanced");
     if (enhanced) --argc;
     bool mouse = argc == 4 && !strcmp(argv[1], "--mouse");
     bool probe = !detach && argc == 3 && !strcmp(argv[1], "--probe");
-    if (!mouse && !probe)
+    bool gamepad = argc == 3 && !strcmp(argv[1], "--gamepad");
+    bool motor = !detach && argc == 3 && !strcmp(argv[1], "--rumble");
+    if (!mouse && !probe && !gamepad && !motor)
         fail("Usage: padmouse --check | --exercise | --probe /dev/hidrawN [--enhanced] | "
+             "--rumble /dev/hidrawN [--enhanced] | --check-gamepad | --exercise-gamepad | --gamepad /dev/hidrawN [--enhanced] [--detach] | "
              "--mouse PACKAGE /dev/hidrawN [--enhanced] [--detach]");
 
     const char *path = argv[argc - 1];
     if (strncmp(path, "/dev/hidraw", 11) || !path[11] ||
         strspn(path + 11, "0123456789") != strlen(path + 11))
         fail("Expected /dev/hidraw followed by a device number.");
-    int hid = open(path, (enhanced ? O_RDWR : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC);
+    int hid = open(path, (enhanced || motor ? O_RDWR : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC);
     if (hid < 0) system_error(path);
     struct hidraw_devinfo info = {0};
     if (ioctl(hid, HIDIOCGRAWINFO, &info)) system_error("HIDIOCGRAWINFO");
@@ -202,7 +348,9 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Requesting full reports. Reconnect to restore simple mode.\n");
         if (write(hid, packet, sizeof packet) != sizeof packet) system_error("write hidraw");
     }
-    run(hid, model, bluetooth, output, package, detach);
+    if (motor) pulse(hid, model, bluetooth, enhanced);
+    else if (gamepad) run_gamepad(hid, model, bluetooth, detach, false);
+    else run(hid, model, bluetooth, output, package, detach);
     if (mouse) close(output);
     close(hid);
     return 0;

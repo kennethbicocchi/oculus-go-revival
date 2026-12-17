@@ -12,7 +12,11 @@ mouse forwarding disabled and stop pointer tests before entering VR.
 * **padmouse** runs on the headset. It reads Sony touchpad reports from
   `hidraw` and creates an Android mouse through `uinput`. Slide one finger
   to move, physically press the pad to click or drag, slide two fingers
-  vertically to scroll. It leaves other controls to the existing driver.
+  vertically to scroll. Mouse mode leaves other controls to the existing driver.
+* **[Sony gamepad mode](GAMEPAD.md)** separately exposes buttons, analog
+  sticks, triggers and a rotation-only pointer to Android apps. It includes
+  a separate direct HID motor test. Keep kernel force feedback disabled.
+  Go Pad Check tests this path with a synthetic joystick or a real controller.
 
 On one stock unlocked Go with SELinux enforcing, root ADB could set the
 cursor property, create the mouse and register it with Android. The exercise
@@ -210,7 +214,7 @@ The bridge rejects `com.oculus.*` targets. It checks the exact package in
 during motion or dragging. A failed check closes the device. Focus is polled,
 so a window change can race a report and idle focus changes are detected at
 the next gesture. A package name alone cannot distinguish 2D and immersive
-activities within one app. Run one bridge at a time. Recheck the device
+activities within one app. Run one mouse bridge at a time. Recheck the device
 number after reconnecting.
 
 To remove the test tools after stopping the bridge, run

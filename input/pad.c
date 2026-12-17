@@ -1,4 +1,4 @@
-#include "pad.h"
+#include "gamepad.h"
 
 #include <string.h>
 #include <zlib.h>
@@ -30,6 +30,26 @@ void enhance(enum model model, uint8_t packet[BT_SIZE]) {
         packet[2] = 0x10; // DualSense output tag
     }
     checksum(0xa2, packet, packet + BT_SIZE - 4);
+}
+
+// Only the classic two-motor effect. No LEDs, microphones or adaptive triggers.
+size_t rumble_packet(enum model model, bool bluetooth, unsigned sequence,
+                     uint8_t strong, uint8_t weak, uint8_t packet[BT_SIZE]) {
+    if (model != DS4 && model != DUALSENSE) return 0;
+    if (bluetooth) {
+        enhance(model, packet);
+        if (model == DUALSENSE) packet[1] = (sequence & 15) << 4;
+    } else {
+        memset(packet, 0, BT_SIZE);
+        packet[0] = model == DS4 ? 0x05 : 0x02;
+    }
+    uint8_t *base = packet + (bluetooth ? 3 : 1);
+    base[0] = model == DS4 ? 1 : 3;
+    int motor = model == DS4 ? 3 : 2;
+    base[motor] = weak;
+    base[motor + 1] = strong;
+    if (bluetooth) checksum(0xa2, packet, packet + BT_SIZE - 4);
+    return bluetooth ? BT_SIZE : (model == DS4 ? 32 : 63);
 }
 
 bool decode(enum model model, bool bluetooth, const uint8_t *packet, size_t size,
