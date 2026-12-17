@@ -5,6 +5,15 @@ while GoVR uses ARM64. These tools check a local HAL against the stock shared
 libraries, then test the public Vulkan loader or a specific HAL in **one
 process**. They install no driver and change no persistent properties.
 
+## Android 10 Pixel XL experiment
+
+The [Marlin probe and bridge](marlin/README.md) run a separately supplied
+Vulkan 1.1.87 driver on the Go in a single process. They test
+[shared GLES buffers](marlin/SHARING.md), [two-pass SPIR-V specialization](marlin/VIEW.md)
+and a [multiview clear workaround](layer/README.md). See the
+[matched offscreen measurements](stereo/RESULTS.md) for results and limits.
+The system compositor, display and sensor paths remain on the original stack.
+
 ## Stock baseline
 
 Meta's unlocked build `20480400000200000` for Android 7.1.1 ships both HALs

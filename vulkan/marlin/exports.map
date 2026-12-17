@@ -1,0 +1,12 @@
+LIBNATIVEWINDOW {
+    global:
+        AHardwareBuffer_allocate;
+        AHardwareBuffer_acquire;
+        AHardwareBuffer_release;
+        AHardwareBuffer_describe;
+        AHardwareBuffer_getNativeHandle;
+        atrace_end_body;
+        go_prepare_marlin;
+        go_buffer_test;
+    local: *;
+};
