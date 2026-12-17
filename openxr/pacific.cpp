@@ -1,4 +1,4 @@
-// Local GLES proof of concept, one NativeActivity, one thread, one XR session.
+// Local GLES proof of concept, one Activity, one XR thread, one XR session.
 // Shared by the in-app demo and the separate broker-discoverable runtime.
 // Restrict the test to a single opaque projection with separate or packed eye images.
 #include "hx_runtime.h"
@@ -40,7 +40,7 @@ ANativeWindow *window;
 ANativeWindow *directWindow; // Held by the original single-app demo only.
 bool initialized;
 jfieldID holderId, resumedId;
-jmethodID getSurfaceId, validId;
+jmethodID getSurfaceId, validId, goSurfaceId;
 bool attached;
 
 // The NDK sample detaches its app thread before the session destructor runs.
@@ -63,38 +63,57 @@ bool jniFailed(JNIEnv *env) {
 }
 
 bool lookupWindow(JNIEnv *env, jobject obj) {
+    goSurfaceId = nullptr;
     jclass cls = env->FindClass("android/app/NativeActivity");
     if (jniFailed(env) || !cls) return false;
-    bool ok = env->IsInstanceOf(obj, cls);
-    if (ok) {
+    if (env->IsInstanceOf(obj, cls)) {
         holderId = env->GetFieldID(cls, "mCurSurfaceHolder", "Landroid/view/SurfaceHolder;");
         if (!jniFailed(env) && holderId)
             resumedId = env->GetFieldID(cls, "mResumed", "Z");
-        ok = !jniFailed(env) && holderId && resumedId;
+        env->DeleteLocalRef(cls);
+        if (jniFailed(env) || !holderId || !resumedId) return false;
+        cls = env->FindClass("android/view/SurfaceHolder");
+        if (jniFailed(env) || !cls) return false;
+        getSurfaceId = env->GetMethodID(cls, "getSurface", "()Landroid/view/Surface;");
+        env->DeleteLocalRef(cls);
+        if (jniFailed(env) || !getSurfaceId) return false;
+    } else {
+        env->DeleteLocalRef(cls);
+        // An opt-in Java Activity publishes only a resumed presentation surface.
+        // Resolve on this instance's class to respect the app's class loader.
+        cls = env->FindClass("android/app/Activity");
+        if (jniFailed(env) || !cls) return false;
+        bool isActivity = env->IsInstanceOf(obj, cls);
+        env->DeleteLocalRef(cls);
+        if (!isActivity) return false;
+        cls = env->GetObjectClass(obj);
+        if (jniFailed(env) || !cls) return false;
+        goSurfaceId = env->GetMethodID(cls, "goXrSurface", "()Landroid/view/Surface;");
+        env->DeleteLocalRef(cls);
+        if (jniFailed(env) || !goSurfaceId) {
+            ERR("Requires API 25 NativeActivity or Activity with goXrSurface()");
+            return false;
+        }
     }
-    env->DeleteLocalRef(cls);
-    if (!ok) { ERR("Requires API 25 NativeActivity"); return false; }
-    cls = env->FindClass("android/view/SurfaceHolder");
-    if (jniFailed(env) || !cls) return false;
-    getSurfaceId = env->GetMethodID(cls, "getSurface", "()Landroid/view/Surface;");
-    env->DeleteLocalRef(cls);
-    if (jniFailed(env) || !getSurfaceId) return false;
     cls = env->FindClass("android/view/Surface");
     if (jniFailed(env) || !cls) return false;
     validId = env->GetMethodID(cls, "isValid", "()Z");
     env->DeleteLocalRef(cls);
-    if (jniFailed(env) || !validId) return false;
-    return true;
+    return !jniFailed(env) && validId;
 }
 
-// API 25 NativeActivity owns this window. Do not replace application callbacks.
-// Take a native reference while the Java Surface is still valid.
+// Never traverse the Java Activity view tree on the XR thread.
 ANativeWindow *resumedWindow(JNIEnv *env) {
-    if (!env->GetBooleanField(activity.ActivityObject, resumedId)) return nullptr;
-    jobject holder = env->GetObjectField(activity.ActivityObject, holderId);
-    if (!holder) return nullptr;
-    jobject surface = env->CallObjectMethod(holder, getSurfaceId);
-    env->DeleteLocalRef(holder);
+    jobject surface;
+    if (goSurfaceId) {
+        surface = env->CallObjectMethod(activity.ActivityObject, goSurfaceId);
+    } else {
+        if (!env->GetBooleanField(activity.ActivityObject, resumedId)) return nullptr;
+        jobject holder = env->GetObjectField(activity.ActivityObject, holderId);
+        if (!holder) return nullptr;
+        surface = env->CallObjectMethod(holder, getSurfaceId);
+        env->DeleteLocalRef(holder);
+    }
     if (jniFailed(env) || !surface) return nullptr;
     ANativeWindow *w = nullptr;
     bool valid = env->CallBooleanMethod(surface, validId);
@@ -167,7 +186,7 @@ bool pacificActivity(JavaVM *vm, jobject obj) {
     if (!directWindow && !lookupWindow(env, obj)) return false;
     activity.ActivityObject = env->NewGlobalRef(obj);
     if (jniFailed(env) || !activity.ActivityObject) return false;
-    INFO("Acquired NativeActivity");
+    INFO("Acquired %s", goSurfaceId ? "Activity with goXrSurface()" : "NativeActivity");
     auto parms = vrapi_DefaultInitParms(&activity);
     int status = vrapi_Initialize(&parms);
     initialized = status == VRAPI_INITIALIZE_SUCCESS;
@@ -274,6 +293,7 @@ void trackerStop() {
     if (env && activity.ActivityObject) env->DeleteGlobalRef(activity.ActivityObject);
     if (attached && activity.Vm) activity.Vm->DetachCurrentThread();
     attached = false;
+    goSurfaceId = nullptr;
     activity = {};
 }
 void recenter() {} // The Go controls recentering.

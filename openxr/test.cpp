@@ -14,8 +14,18 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 
+#ifdef PACIFIC_JAVA_HOST
+#include <unistd.h>
+#include <android/native_window_jni.h>
+#include <GLES2/gl2ext.h>
+extern "C" XRAPI_ATTR XrResult XRAPI_CALL xrGetInstanceProcAddr(XrInstance, const char*, PFN_xrVoidFunction*);
+#define lookupXR xrGetInstanceProcAddr
+#else
+#define lookupXR hxGetInstanceProcAddr
 extern "C" void pacificSetup(ANativeWindow*, ovrJava*);
 extern "C" XRAPI_ATTR XrResult XRAPI_CALL hxGetInstanceProcAddr(XrInstance, const char*, PFN_xrVoidFunction*);
+
+#endif
 
 namespace {
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "PacificTest", __VA_ARGS__)
@@ -132,6 +142,10 @@ static bool attach(GLuint program, GLenum type, const char* code) {
     return ok;
 }
 
+#ifdef PACIFIC_JAVA_HOST
+#include "host/pipe.h"
+#endif
+
 bool Client::initialize(ANativeWindow* window, ovrJava* java) {
     // Leave the real window to the compositor. Both surfaces must be supported
     // by this EGL config, with no MSAA or unnecessary depth/stencil buffers.
@@ -151,10 +165,20 @@ bool Client::initialize(ANativeWindow* window, ovrJava* java) {
         ERROR("EGL setup failed: 0x%x", eglGetError());
         return false;
     }
+#ifdef PACIFIC_JAVA_HOST
+    (void)window;
+    PFN_xrInitializeLoaderKHR init = nullptr;
+    CHECK(lookupXR(XR_NULL_HANDLE, "xrInitializeLoaderKHR", reinterpret_cast<PFN_xrVoidFunction*>(&init)));
+    auto loader = info<XrLoaderInitInfoAndroidKHR>(XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR);
+    loader.applicationVM = java->Vm;
+    loader.applicationContext = java->ActivityObject;
+    CHECK(init(reinterpret_cast<const XrLoaderInitInfoBaseHeaderKHR*>(&loader)));
+#else
     pacificSetup(window,java);
+#endif
     setup = true;
     PFN_xrCreateInstance create = nullptr;
-    CHECK(hxGetInstanceProcAddr(XR_NULL_HANDLE,"xrCreateInstance",reinterpret_cast<PFN_xrVoidFunction*>(&create)));
+    CHECK(lookupXR(XR_NULL_HANDLE,"xrCreateInstance",reinterpret_cast<PFN_xrVoidFunction*>(&create)));
     auto android = info<XrInstanceCreateInfoAndroidKHR>(XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR);
     android.applicationVM = java->Vm;
     android.applicationActivity = java->ActivityObject;
@@ -166,7 +190,7 @@ bool Client::initialize(ANativeWindow* window, ovrJava* java) {
     ci.enabledExtensionNames = extensions;
     ci.enabledExtensionCount = 2;
     CHECK(create(&ci,&instance));
-#define LOAD(name) CHECK(hxGetInstanceProcAddr(instance,"xr" #name,reinterpret_cast<PFN_xrVoidFunction*>(&xr##name)));
+#define LOAD(name) CHECK(lookupXR(instance,"xr" #name,reinterpret_cast<PFN_xrVoidFunction*>(&xr##name)));
     XR_FUNCTIONS(LOAD)
 #undef LOAD
 
@@ -233,6 +257,10 @@ bool Client::initialize(ANativeWindow* window, ovrJava* java) {
     rotation = glGetUniformLocation(program,"rotation");
     origin = glGetUniformLocation(program,"origin");
     index = glGetUniformLocation(program,"eye");
+#ifdef PACIFIC_JAVA_HOST
+    if (!pipeTest.open(java->Env, config, rects[1].offset.x + rects[1].extent.width,
+                       rects[0].extent.height)) return false;
+#endif
     glGenFramebuffers(1,&fbo);
     return fbo && glGetError() == GL_NO_ERROR;
 }
@@ -249,6 +277,9 @@ bool Client::draw(int chain, const XrView* views, XrCompositionLayerProjectionVi
     glBindFramebuffer(GL_FRAMEBUFFER,fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,eye.images[image].image,0);
     GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+#ifdef PACIFIC_JAVA_HOST
+    if (status == GL_FRAMEBUFFER_COMPLETE && !pipeTest.start()) status = GL_FRAMEBUFFER_UNDEFINED;
+#endif
     if (status == GL_FRAMEBUFFER_COMPLETE) {
         glDisable(GL_SCISSOR_TEST);
         glClearColor(0.f,0.f,0.f,1.f);
@@ -274,6 +305,9 @@ bool Client::draw(int chain, const XrView* views, XrCompositionLayerProjectionVi
             out.subImage.swapchain = eye.chain;
             out.subImage.imageRect = r;
         }
+#ifdef PACIFIC_JAVA_HOST
+        if (!pipeTest.copy(fbo)) status = GL_FRAMEBUFFER_UNDEFINED;
+#endif
     }
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     glFlush();
@@ -287,7 +321,9 @@ bool Client::draw(int chain, const XrView* views, XrCompositionLayerProjectionVi
     return true;
 }
 
+#ifndef PACIFIC_JAVA_HOST
 extern "C" int pacificSubmittedFrames();
+#endif
 
 bool Client::frame() {
     for (;;) {
@@ -307,6 +343,10 @@ bool Client::frame() {
         } else if (state == XR_SESSION_STATE_STOPPING && running) {
             CHECK(xrEndSession(session));
             running = false;
+#ifdef PACIFIC_JAVA_HOST
+            // This Activity finishes on stop. Do not wait for another READY.
+            return false;
+#endif
         } else if (state == XR_SESSION_STATE_EXITING || state == XR_SESSION_STATE_LOSS_PENDING) {
             return false;
         }
@@ -347,8 +387,12 @@ bool Client::frame() {
     CHECK(xrEndFrame(session,&end));
     if (end.layerCount && frames++ % 180 == 0) {
         auto q = output[0].pose.orientation;
+#ifdef PACIFIC_JAVA_HOST
+        LOG("projection=%u orientation=%.3f %.3f %.3f %.3f",frames,q.x,q.y,q.z,q.w);
+#else
         LOG("projection=%u submitted=%d orientation=%.3f %.3f %.3f %.3f",
             frames,pacificSubmittedFrames(),q.x,q.y,q.z,q.w);
+#endif
     }
     return true;
 }
@@ -366,14 +410,21 @@ void Client::close() {
             }
         }
     }
+#ifndef PACIFIC_JAVA_HOST
     if (setup) LOG("teardown projection=%u submitted=%d",frames,pacificSubmittedFrames());
+#endif
+#ifdef PACIFIC_JAVA_HOST
+    pipeTest.close();
+#endif
     if (fbo) glDeleteFramebuffers(1,&fbo);
     if (program) glDeleteProgram(program);
     for (auto& eye : eyes) if (eye.chain) xrDestroySwapchain(eye.chain);
     if (local) xrDestroySpace(local);
     if (session) xrDestroySession(session);
     if (instance && xrDestroyInstance) xrDestroyInstance(instance);
+#ifndef PACIFIC_JAVA_HOST
     if (setup) pacificSetup(nullptr,nullptr);
+#endif
     if (display) {
         eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
         if (context) eglDestroyContext(display,context);
@@ -383,6 +434,39 @@ void Client::close() {
     *this = Client{};
 }
 
+#ifdef PACIFIC_JAVA_HOST
+} // namespace
+
+static bool stopping;
+extern "C" JNIEXPORT void JNICALL
+Java_org_chromium_components_webxr_XrSessionCoordinator_prepareSession(JNIEnv *, jclass) {
+    __atomic_store_n(&stopping, false, __ATOMIC_RELEASE);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_org_chromium_components_webxr_XrSessionCoordinator_stopSession(JNIEnv *, jclass) {
+    __atomic_store_n(&stopping, true, __ATOMIC_RELEASE);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_org_chromium_components_webxr_XrSessionCoordinator_render(JNIEnv *env, jclass, jobject activity) {
+    ovrJava java{};
+    java.Env = env;
+    java.ActivityObject = activity;
+    if (env->GetJavaVM(&java.Vm) != JNI_OK) return;
+    Client client{};
+    if (client.initialize(nullptr, &java)) {
+        // Bound both the initial wait and the length of the probe.
+        int remaining = 500;
+        while (!__atomic_load_n(&stopping, __ATOMIC_ACQUIRE) && client.frames < 600 && client.frame()) {
+            if (!client.running) {
+                if (--remaining == 0) break;
+                usleep(10000);
+            }
+        }
+    }
+    client.close();
+    LOG("Java host shutdown complete");
+}
+#else
 struct App {
     ovrJava java;
     Client client;
@@ -439,3 +523,4 @@ extern "C" void android_main(android_app* app) {
     state.client.close();
     if (state.java.Env) state.java.Vm->DetachCurrentThread();
 }
+#endif

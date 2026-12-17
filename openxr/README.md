@@ -5,6 +5,9 @@ It includes a [loader fix for Android 7.1](loader/README.md) and a test
 using the upstream GLES `libhello_xr.so`. The official APK aborts with
 its bundled loader on API 25. Use the separately signed test APK here.
 
+The optional [Java host test](host/) uses a patched Chromium 119
+XrHostActivity, a SurfaceTexture producer and the Android XR broker.
+
 ## Direct demo
 
 The standalone application below exercises the same tracking and stereo

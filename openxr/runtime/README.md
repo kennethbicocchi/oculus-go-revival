@@ -78,6 +78,15 @@ adb uninstall org.khronos.openxr.runtime_broker
   and `Activity.mResumed` through JNI. It delays READY until there is a
   resumed window and leaves VR on pause or surface loss. These are private
   framework fields. Other activities and newer Android releases can differ.
+* A regular Java Activity can opt in with a shrinker-preserved
+  `public android.view.Surface goXrSurface()` method. It must return the
+  current presentation surface while resumed and null on pause or loss.
+  The XR thread calls this method without walking the view tree. On
+  success the runtime logs `Acquired Activity with goXrSurface()`.
+  The runtime checks validity and acquires its own native window reference.
+  Changes are sampled at event polling. There is no synchronous guarantee
+  that VrApi has stopped rendering when the UI thread destroys the surface.
+  The [SurfaceTexture probe](../host/) exercises both normal and interrupted exits.
 * HyperXR handles call ordering and pacing. The adapter reports VrApi's
   predicted display time in the monotonic clock domain. The single-thread
   frame loop reuses one prediction for view location and projection submission.
@@ -93,7 +102,7 @@ again. Logs cannot
 establish motion quality, actual display cadence or OpenXR conformance.
 The runtime also builds for ARMv7. That path has no device result here.
 
-Use one NativeActivity thread, one current EGL context, one session, and
+Use one XR thread, one current EGL context, one session, and
 one opaque stereo projection with single-sample RGBA8 textures. The
 [packed demo](../README.md#optional-packed-stereo) also tests two eye
 rectangles sharing one wide image through the same VrApi backend.
