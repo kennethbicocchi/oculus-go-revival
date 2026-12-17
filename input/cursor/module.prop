@@ -1,0 +1,6 @@
+id=go_cursor
+name=Oculus Go Android cursor
+version=1.0
+versionCode=1
+author=Go Revival
+description=Enable the Android mouse cursor at boot on Pacific. For full-screen 2D apps.

@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+case "${1:-status}" in
+    status|pair|build) action=${1:-status} ;;
+    *) echo "Usage: $0 [status|pair|build]" >&2; exit 2 ;;
+esac
+cd "$(dirname "$0")"
+mkdir -p build/dex
+javac --release 8 -d build/dex GoRemote.java
+d8 --min-api 25 --output build/remote.jar build/dex/GoRemote*.class
+[ "$action" != build ] || exit 0
+if [ "$(adb shell getprop ro.product.device)" != pacific ]; then
+    echo "Select one Oculus Go with ANDROID_SERIAL." >&2
+    exit 1
+fi
+if [ "$(adb shell id -u)" != 0 ]; then
+    echo "Run adb root and wait for the Go to reconnect first." >&2
+    exit 1
+fi
+jar=/data/local/tmp/go-remote.jar
+adb push build/remote.jar "$jar"
+adb shell "CLASSPATH=$jar app_process /system/bin GoRemote $action"

@@ -44,7 +44,7 @@ build. Host machine: Arch Linux (CachyOS), fish shell.
 | **Taps via `adb shell input tap`** (fullscreen apps only) | ✅ |
 | **PC desktop, SteamVR games and VR video over USB** ([GoVR](govr/README.md)) | ✅ |
 | **Headset kept awake without wearing it** (VrPowerManager automation intents, see GoVR) | ✅ |
-| VR pointer / cursor | ❌ unsolved |
+| VR pointer / cursor | [2D cursor and gaze selection tested](input/README.md), tracked pairing unverified |
 | Alternative browsers | ❌ all fail, see below |
 | Library / Store / Search tabs | ❌ dead (server-side, unfixable) |
 | Magisk | ❌ does not work, see below |
@@ -376,7 +376,19 @@ inside WebXR sessions or native VR apps.
 adb shell screencap -p /sdcard/shot.png && adb pull /sdcard/shot.png .
 ```
 
-### Still missing: a VR pointer
+### Controller and mouse experiments
+
+- [Original Go remote](scripts/go-remote/README.md) queries the Oculus
+  framework and can request a pairing scan without the phone app.
+- [Gaze selection](input/gaze-click/README.md) pairs the shell's white dot
+  with an optional headset button bridge.
+- [2D input](input/README.md) covers Bluetooth pairing, the hidden cursor
+  property, a keyboard/mouse test app and a DualShock 4 / DualSense
+  touchpad bridge. Test in a full-screen Android app first.
+
+These paths need hardware validation. A mouse does not supply a VR ray.
+
+### Earlier attempts at a VR pointer
 
 - **`sendevent` / `/dev/input`** — the Oculus controller has no device node.
   `getevent -pl` lists only onboard hardware. Writes to `event1`
