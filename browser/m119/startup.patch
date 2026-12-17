@@ -1,0 +1,47 @@
+--- a/components/webxr/android/java/src/org/chromium/components/webxr/XrHostActivity.java
++++ b/components/webxr/android/java/src/org/chromium/components/webxr/XrHostActivity.java
+@@ -51,5 +51,6 @@
+         super.onAttachedToWindow();
+
+-        assert (XrSessionCoordinator.onXrHostActivityReady(this));
++        boolean notified = XrSessionCoordinator.onXrHostActivityReady(this);
++        assert notified;
+     }
+
+--- a/third_party/openxr/src/src/external/android-jni-wrappers/wrap/android.content.cpp
++++ b/third_party/openxr/src/src/external/android-jni-wrappers/wrap/android.content.cpp
+@@ -42,9 +42,5 @@
+           "query", "(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/"
+                    "String;[Ljava/lang/String;Ljava/lang/String;Landroid/os/"
+-                   "CancellationSignal;)Landroid/database/Cursor;")),
+-      query2(classRef().getMethod(
+-          "query",
+-          "(Landroid/net/Uri;[Ljava/lang/String;Landroid/os/Bundle;Landroid/os/"
+-          "CancellationSignal;)Landroid/database/Cursor;")) {
++                   "CancellationSignal;)Landroid/database/Cursor;")) {
+     MetaBaseDroppable::dropClassRef();
+ }
+--- a/third_party/openxr/src/src/external/android-jni-wrappers/wrap/android.content.h
++++ b/third_party/openxr/src/src/external/android-jni-wrappers/wrap/android.content.h
+@@ -277,5 +277,4 @@
+         jni::method_t query;
+         jni::method_t query1;
+-        jni::method_t query2;
+
+         /*!
+--- a/third_party/openxr/src/src/external/android-jni-wrappers/wrap/android.content.impl.h
++++ b/third_party/openxr/src/src/external/android-jni-wrappers/wrap/android.content.impl.h
+@@ -83,6 +83,12 @@
+     jni::Object const &queryArgs, jni::Object const &cancellationSignal) {
+     assert(!isNull());
++    // Only this overload requires Android O. Broker discovery uses the
++    // selection-based overload, including on Nougat.
++    static const auto query2 = jni::Class(ContentResolver::getTypeName()).getMethod(
++        "query",
++        "(Landroid/net/Uri;[Ljava/lang/String;Landroid/os/Bundle;Landroid/os/"
++        "CancellationSignal;)Landroid/database/Cursor;");
+     return database::Cursor(
+-        object().call<jni::Object>(Meta::data().query2, uri.object(),
++        object().call<jni::Object>(query2, uri.object(),
+                                    projection, queryArgs, cancellationSignal));
+ }

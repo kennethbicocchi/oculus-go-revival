@@ -110,6 +110,11 @@ adb reverse --remove tcp:8123
 
 ## Chromium baselines
 
+The [M119 OpenXR experiment](m119/README.md) adds a small pinned source
+check, API 25 loader fix and presentation surface handoff. It includes an
+ARM64 build recipe and results from a separate SurfaceTexture test app.
+The stock browser remains the browser used by this offline demo.
+
 The official unlocked Android 7.1.1 image (build `20480400000200000`) includes the following browser.
 
 | Stock component | Observed value |
