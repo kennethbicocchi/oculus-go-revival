@@ -59,6 +59,38 @@ adb logcat -s PacificTest:I PacificXR:I
 Keep the local signing key in the ignored build directory to update the
 app. Use Back to exit and `adb uninstall org.gorevival.xrtest` to remove it.
 
+### Optional packed stereo
+
+A second build exercises the [double-wide layout used by Chromium 119](https://chromium.googlesource.com/chromium/src/+/119.0.6045.193/device/vr/openxr/openxr_api_wrapper.cc#905).
+It installs alongside the original demo. With the same environment, run
+
+```sh
+openxr/build.sh --test
+openxr/build.sh --packed
+adb install -r openxr/build/xrpacked.apk
+adb shell am start -W -n org.gorevival.xrpacked/android.app.NativeActivity
+adb logcat -s PacificTest:I PacificXR:I
+```
+
+The host test needs a C++17 compiler, HyperXR and VrApi headers. It
+checks asymmetric fields of view, full-image identity, cropped, stacked
+and side-by-side projections, clipping and invalid rectangle bounds.
+The packed client acquires, renders and releases **one** swapchain image
+per frame. Each eye specifies a different pixel rectangle. On a 2048×1024
+texture, expect normalized rectangles `(0,0,0.5,1)` and `(0.5,0,0.5,1)`.
+On the test Go the packed run passed, and a capture showed the red marker
+on the left and green marker on the right as in the separate-eye test.
+Remove this build with
+`adb uninstall org.gorevival.xrpacked`.
+
+[OpenXR GLES](https://github.com/KhronosGroup/OpenXR-Docs/blob/main/specification/sources/chapters/extensions/khr/khr_opengl_es_enable.adoc)
+and VrApi both use a bottom-left origin. [subrect.h](subrect.h) adjusts
+projective texture coordinates before the perspective divide and clips
+to each eye's normalized VrApi TextureRect. Full-eye views retain the
+original matrix and flags. The compositor can still sample nearby edge
+texels when filtering. Check for seams during motion. This direct test
+does not exercise Chromium, a broker or cross-process frame delivery.
+
 ## Expected results
 
 Look for a turquoise ring and amber dot above a grid. The short line
@@ -78,8 +110,8 @@ or establish conformance. No physical headset motion was measured.
 
 ## Boundaries
 
-The test uses one thread, one opaque projection, full-size single-sample
-images and one session at a time. Other layers, partial images, arrays,
+The test uses one thread, one opaque projection, single-sample
+images and one session at a time. Other layers, arrays,
 actions, controllers, passthrough, Vulkan and application-specific view
 offsets are outside this experiment. HyperXR can enumerate capabilities
 its phone backend provides that this backend lacks. Do not point other
@@ -90,5 +122,5 @@ measure translation or a floor. HyperXR still paces xrWaitFrame with
 its own clock. The backend latches one VrApi prediction per frame for
 tracking and submission, ignoring arbitrary time requests. A general
 runtime needs a shared timing model, accurate capability reporting,
-an Android surface lifecycle independent of this client, loader
+a portable Android surface lifecycle, broader loader
 integration and conformance tests.

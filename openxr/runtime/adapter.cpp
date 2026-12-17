@@ -4,6 +4,7 @@
 #include "runtime.cpp"
 #undef xrNegotiateLoaderRuntimeInterface
 #include <android/log.h>
+#include "../subrect.h"
 
 bool pacificActivity(JavaVM *, jobject);
 bool pacificSyncSurface();
@@ -149,9 +150,8 @@ XRAPI_ATTR XrResult XRAPI_CALL goEndFrame(XrSession h, const XrFrameEndInfo *inf
             const auto &sub = projection->views[eye].subImage;
             Swapchain *sc = asSwapchain(sub.swapchain);
             if (!sc) return XR_ERROR_HANDLE_INVALID;
-            if (sub.imageArrayIndex || sub.imageRect.offset.x || sub.imageRect.offset.y ||
-                sub.imageRect.extent.width != static_cast<int32_t>(sc->width) ||
-                sub.imageRect.extent.height != static_cast<int32_t>(sc->height))
+            if (sub.imageArrayIndex) return XR_ERROR_VALIDATION_FAILURE;
+            if (!pacific::fits(sub.imageRect, sc->width, sc->height))
                 return XR_ERROR_SWAPCHAIN_RECT_INVALID;
         }
     }

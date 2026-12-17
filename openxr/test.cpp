@@ -36,9 +36,14 @@ template<typename T> T info(XrStructureType type) {
 }
 
 constexpr XrViewConfigurationType stereo = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+#ifdef PACIFIC_TEST_PACKED
+constexpr bool packed = true;
+#else
+constexpr bool packed = false;
+#endif
+
 struct Eye {
     XrSwapchain chain;
-    XrExtent2Di size;
     XrSwapchainImageOpenGLESKHR images[3]; // HyperXR's MAX_IMAGES
     uint32_t count;
 };
@@ -54,7 +59,8 @@ struct Client {
     XrInstance instance;
     XrSession session;
     XrSpace local;
-    Eye eyes[2];
+    Eye eyes[2]; // Only eyes[0] owns a chain in packed mode.
+    XrRect2Di rects[2];
     unsigned frames;
 
 #define DECLARE(name) PFN_xr##name xr##name;
@@ -63,7 +69,7 @@ struct Client {
 
     bool initialize(ANativeWindow*, ovrJava*);
     bool frame();
-    bool draw(int, const XrView&, XrCompositionLayerProjectionView&);
+    bool draw(int, const XrView*, XrCompositionLayerProjectionView*);
     void close();
 };
 
@@ -189,6 +195,14 @@ bool Client::initialize(ANativeWindow* window, ovrJava* java) {
     CHECK(xrEnumerateViewConfigurationViews(instance,id,stereo,2,&n,views));
     if (n != 2) return false;
     for (int i=0; i<2; ++i) {
+        rects[i].extent = {int(views[i].recommendedImageRectWidth),
+                           int(views[i].recommendedImageRectHeight)};
+    }
+    if (packed) {
+        if (rects[1].extent.height != rects[0].extent.height) return false;
+        rects[1].offset.x = rects[0].extent.width;
+    }
+    for (int i=0; i<(packed ? 1 : 2); ++i) {
         Eye& eye = eyes[i];
         auto sc = info<XrSwapchainCreateInfo>(XR_TYPE_SWAPCHAIN_CREATE_INFO);
         sc.format = GL_RGBA8;
@@ -196,13 +210,13 @@ bool Client::initialize(ANativeWindow* window, ovrJava* java) {
         sc.width = views[i].recommendedImageRectWidth;
         sc.height = views[i].recommendedImageRectHeight;
         sc.arraySize = sc.faceCount = sc.mipCount = sc.sampleCount = 1;
-        eye.size = {int(sc.width), int(sc.height)};
+        if (packed) sc.width += views[1].recommendedImageRectWidth;
         CHECK(xrCreateSwapchain(session,&sc,&eye.chain));
         for (auto& image : eye.images) image.type = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR;
         CHECK(xrEnumerateSwapchainImages(eye.chain,3,&eye.count,
                                         reinterpret_cast<XrSwapchainImageBaseHeader*>(eye.images)));
         if (!eye.count || eye.count > 3) return false;
-        LOG("eye=%d size=%ux%u images=%u",i,sc.width,sc.height,eye.count);
+        LOG("chain=%d packed=%d size=%ux%u images=%u",i,packed,sc.width,sc.height,eye.count);
     }
     program = glCreateProgram();
     if (!attach(program,GL_VERTEX_SHADER,vertex) || !attach(program,GL_FRAGMENT_SHADER,fragment)) return false;
@@ -223,8 +237,8 @@ bool Client::initialize(ANativeWindow* window, ovrJava* java) {
     return fbo && glGetError() == GL_NO_ERROR;
 }
 
-bool Client::draw(int i, const XrView& view, XrCompositionLayerProjectionView& out) {
-    Eye& eye = eyes[i];
+bool Client::draw(int chain, const XrView* views, XrCompositionLayerProjectionView* output) {
+    Eye& eye = eyes[chain];
     auto acquire = info<XrSwapchainImageAcquireInfo>(XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO);
     uint32_t image;
     CHECK(xrAcquireSwapchainImage(eye.chain,&acquire,&image));
@@ -236,19 +250,30 @@ bool Client::draw(int i, const XrView& view, XrCompositionLayerProjectionView& o
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,eye.images[image].image,0);
     GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     if (status == GL_FRAMEBUFFER_COMPLETE) {
-        glViewport(0,0,eye.size.width,eye.size.height);
         glDisable(GL_SCISSOR_TEST);
         glClearColor(0.f,0.f,0.f,1.f);
         glClear(GL_COLOR_BUFFER_BIT);
         glUseProgram(program);
-        const auto& a = view.fov;
-        const auto& q = view.pose.orientation;
-        const auto& p = view.pose.position;
-        glUniform4f(bounds,tanf(a.angleLeft),tanf(a.angleDown),tanf(a.angleRight),tanf(a.angleUp));
-        glUniform4f(rotation,q.x,q.y,q.z,q.w);
-        glUniform3f(origin,p.x,p.y,p.z);
-        glUniform1i(index,i);
-        glDrawArrays(GL_TRIANGLES,0,3);
+        // Acquire, clear and release exactly once per swapchain image.
+        for (int i=chain; i<(packed ? 2 : chain+1); ++i) {
+            const auto& view = views[i];
+            auto& out = output[i];
+            const auto& r = rects[i];
+            glViewport(r.offset.x, r.offset.y, r.extent.width, r.extent.height);
+            const auto& a = view.fov;
+            const auto& q = view.pose.orientation;
+            const auto& p = view.pose.position;
+            glUniform4f(bounds,tanf(a.angleLeft),tanf(a.angleDown),tanf(a.angleRight),tanf(a.angleUp));
+            glUniform4f(rotation,q.x,q.y,q.z,q.w);
+            glUniform3f(origin,p.x,p.y,p.z);
+            glUniform1i(index,i);
+            glDrawArrays(GL_TRIANGLES,0,3);
+            out.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+            out.pose = view.pose;
+            out.fov = view.fov;
+            out.subImage.swapchain = eye.chain;
+            out.subImage.imageRect = r;
+        }
     }
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     glFlush();
@@ -256,14 +281,9 @@ bool Client::draw(int i, const XrView& view, XrCompositionLayerProjectionView& o
     auto release = info<XrSwapchainImageReleaseInfo>(XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO);
     CHECK(xrReleaseSwapchainImage(eye.chain,&release));
     if (status != GL_FRAMEBUFFER_COMPLETE || error != GL_NO_ERROR) {
-        ERROR("eye=%d image=%u FBO=0x%x GL=0x%x",i,image,status,error);
+        ERROR("chain=%d image=%u FBO=0x%x GL=0x%x",chain,image,status,error);
         return false;
     }
-    out.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
-    out.pose = view.pose;
-    out.fov = view.fov;
-    out.subImage.swapchain = eye.chain;
-    out.subImage.imageRect.extent = eye.size;
     return true;
 }
 
@@ -315,7 +335,7 @@ bool Client::frame() {
         uint32_t n;
         CHECK(xrLocateViews(session,&locate,&poses,2,&n,views));
         if (n == 2 && (poses.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) {
-            for (int i=0; i<2; ++i) if (!draw(i,views[i],output[i])) return false;
+            if (!draw(0, views, output) || (!packed && !draw(1, views, output))) return false;
             layer.space = local;
             layer.views = output;
             layer.viewCount = 2;

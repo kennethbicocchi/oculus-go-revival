@@ -94,7 +94,9 @@ establish motion quality, actual display cadence or OpenXR conformance.
 The runtime also builds for ARMv7. That path has no device result here.
 
 Use one NativeActivity thread, one current EGL context, one session, and
-one opaque stereo projection with two full, single-sample RGBA8 textures.
+one opaque stereo projection with single-sample RGBA8 textures. The
+[packed demo](../README.md#optional-packed-stereo) also tests two eye
+rectangles sharing one wide image through the same VrApi backend.
 A nominal 1.6 m eye height and modeled neck position stand in for an
 unmeasured floor and translation. No Vulkan, texture arrays, quads,
 passthrough, hand tracking, real controller bindings or haptics are

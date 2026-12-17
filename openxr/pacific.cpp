@@ -1,6 +1,6 @@
 // Local GLES proof of concept, one NativeActivity, one thread, one XR session.
 // Shared by the in-app demo and the separate broker-discoverable runtime.
-// Restrict the test to a single opaque projection with one texture per eye.
+// Restrict the test to a single opaque projection with separate or packed eye images.
 #include "hx_runtime.h"
 #include <android/log.h>
 #include <android/native_window_jni.h>
@@ -9,6 +9,7 @@
 #include <string.h>
 #include "VrApi.h"
 #include "VrApi_Helpers.h"
+#include "subrect.h"
 
 #define INFO(...) __android_log_print(ANDROID_LOG_INFO, "PacificXR", __VA_ARGS__)
 #define ERR(...) __android_log_print(ANDROID_LOG_ERROR, "PacificXR", __VA_ARGS__)
@@ -405,8 +406,8 @@ void gfxCompose(HxSessionGfx *g, const HxConfig&, const XrPosef&,
     for (int eye = 0; eye < 2; ++eye) {
         const HxComposeView& v = views[eye];
         const HxSwapchainGfx *sc = v.swapchain;
-        if (!sc || v.imageIndex >= 3 || v.arraySlice || v.rect.offset.x || v.rect.offset.y ||
-            v.rect.extent.width != sc->width || v.rect.extent.height != sc->height) {
+        if (!sc || v.imageIndex >= 3 || v.arraySlice ||
+            !pacific::fits(v.rect, sc->width, sc->height)) {
             ERR("Unsupported eye subimage");
             black(false);
             return;
@@ -421,6 +422,12 @@ void gfxCompose(HxSessionGfx *g, const HxConfig&, const XrPosef&,
             nearZ * tanf(v.fov.angleLeft), nearZ * tanf(v.fov.angleRight),
             nearZ * tanf(v.fov.angleDown), nearZ * tanf(v.fov.angleUp), nearZ, 0);
         texture.TexCoordsFromTanAngles = ovrMatrix4f_TanAngleMatrixFromProjection(&projection);
+        pacific::mapEye(layer, eye, v.rect, sc->width, sc->height);
+        if (!g->stereoFrames) {
+            const auto& uv = texture.TextureRect;
+            INFO("eye=%d texture=%dx%d rect=(%.4f %.4f %.4f %.4f)", eye, sc->width, sc->height,
+                 uv.x, uv.y, uv.width, uv.height);
+        }
     }
     if (submit(layer, false)) {
         g->last[0] = views[0].swapchain;
