@@ -13,8 +13,8 @@ glue="$ndk/sources/android/native_app_glue"
 vr="$VRAPI_HOME/Libs/Android/arm64-v8a/Release"
 bt=$BUILD_TOOLS
 mkdir -p build/lib/arm64-v8a
-"$llvm/aarch64-linux-android25-clang" -O2 -fPIC -c "$glue/android_native_app_glue.c" -o build/glue.o
-"$llvm/aarch64-linux-android25-clang++" -std=c++17 -O2 -fPIC -shared -nostdlib++ -fno-exceptions -fno-rtti \
+"$llvm/aarch64-linux-android25-clang" -O2 -mcpu=kryo -fPIC -c "$glue/android_native_app_glue.c" -o build/glue.o
+"$llvm/aarch64-linux-android25-clang++" -std=c++17 -O2 -mcpu=kryo -fPIC -shared -nostdlib++ -fno-exceptions -fno-rtti \
     -I"$glue" -I"$VRAPI_HOME/Include" -I"$HYPERXR/src" -I"$HYPERXR/include" \
     "$HYPERXR/src/runtime.cpp" test.cpp pacific.cpp build/glue.o \
     -L"$vr" -lvrapi -lEGL -lGLESv3 -llog -landroid -ldl -Wl,--no-undefined -o build/lib/arm64-v8a/libxrtest.so

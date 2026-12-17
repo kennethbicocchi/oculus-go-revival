@@ -1,9 +1,9 @@
 // Local GLES proof of concept, one NativeActivity, one thread, one XR session.
-// Use instead of the phone platform backend, with the app EGL pbuffer current.
+// Shared by the in-app demo and the separate broker-discoverable runtime.
 // Restrict the test to a single opaque projection with one texture per eye.
 #include "hx_runtime.h"
 #include <android/log.h>
-#include <android/native_window.h>
+#include <android/native_window_jni.h>
 #include <GLES3/gl3.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,9 +14,14 @@
 #define ERR(...) __android_log_print(ANDROID_LOG_ERROR, "PacificXR", __VA_ARGS__)
 
 struct HxSessionGfx {
+    EGLDisplay display;
+    EGLContext context;
     ovrMobile *vr;
     long long index;
     bool predicted;
+    bool submitFailed;
+    XrTime clockOffset, predictedTime;
+    long long loggedFrame;
     double displayTime;
     ovrTracking2 tracking;
     HxSwapchainGfx *last[2];
@@ -31,23 +36,101 @@ struct HxSwapchainGfx {
 namespace {
 ovrJava activity{};
 ANativeWindow *window;
+ANativeWindow *directWindow; // Held by the original single-app demo only.
+bool initialized;
+jfieldID holderId, resumedId;
+jmethodID getSurfaceId, validId;
+bool attached;
+
+// The NDK sample detaches its app thread before the session destructor runs.
+JNIEnv *envForThread() {
+    JNIEnv *env = nullptr;
+    if (!activity.Vm) return nullptr;
+    if (activity.Vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (activity.Vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return nullptr;
+        attached = true;
+    }
+    activity.Env = env;
+    return env;
+}
+
+bool jniFailed(JNIEnv *env) {
+    if (!env->ExceptionCheck()) return false;
+    env->ExceptionDescribe();
+    env->ExceptionClear();
+    return true;
+}
+
+bool lookupWindow(JNIEnv *env, jobject obj) {
+    jclass cls = env->FindClass("android/app/NativeActivity");
+    if (jniFailed(env) || !cls) return false;
+    bool ok = env->IsInstanceOf(obj, cls);
+    if (ok) {
+        holderId = env->GetFieldID(cls, "mCurSurfaceHolder", "Landroid/view/SurfaceHolder;");
+        if (!jniFailed(env) && holderId)
+            resumedId = env->GetFieldID(cls, "mResumed", "Z");
+        ok = !jniFailed(env) && holderId && resumedId;
+    }
+    env->DeleteLocalRef(cls);
+    if (!ok) { ERR("Requires API 25 NativeActivity"); return false; }
+    cls = env->FindClass("android/view/SurfaceHolder");
+    if (jniFailed(env) || !cls) return false;
+    getSurfaceId = env->GetMethodID(cls, "getSurface", "()Landroid/view/Surface;");
+    env->DeleteLocalRef(cls);
+    if (jniFailed(env) || !getSurfaceId) return false;
+    cls = env->FindClass("android/view/Surface");
+    if (jniFailed(env) || !cls) return false;
+    validId = env->GetMethodID(cls, "isValid", "()Z");
+    env->DeleteLocalRef(cls);
+    if (jniFailed(env) || !validId) return false;
+    return true;
+}
+
+// API 25 NativeActivity owns this window. Do not replace application callbacks.
+// Take a native reference while the Java Surface is still valid.
+ANativeWindow *resumedWindow(JNIEnv *env) {
+    if (!env->GetBooleanField(activity.ActivityObject, resumedId)) return nullptr;
+    jobject holder = env->GetObjectField(activity.ActivityObject, holderId);
+    if (!holder) return nullptr;
+    jobject surface = env->CallObjectMethod(holder, getSurfaceId);
+    env->DeleteLocalRef(holder);
+    if (jniFailed(env) || !surface) return nullptr;
+    ANativeWindow *w = nullptr;
+    bool valid = env->CallBooleanMethod(surface, validId);
+    if (!jniFailed(env) && valid) w = ANativeWindow_fromSurface(env, surface);
+    env->DeleteLocalRef(surface);
+    if (jniFailed(env)) {
+        if (w) ANativeWindow_release(w);
+        return nullptr;
+    }
+    return w;
+}
+
 HxSessionGfx session{};
 HxConfig *viewer; // owned by this test's single XR instance, cleared by trackerStop()
 
 void leave() {
-    if (!session.vr) return;
-    vrapi_LeaveVrMode(session.vr);
-    session.vr = nullptr;
-    INFO("Left VR after %d stereo submissions", session.stereoFrames);
+    if (session.vr) {
+        envForThread();
+        vrapi_LeaveVrMode(session.vr);
+        session.vr = nullptr;
+        INFO("Left VR after %d stereo submissions", session.stereoFrames);
+    }
+    if (window) ANativeWindow_release(window);
+    window = nullptr;
+    session.predicted = false;
+    session.last[0] = session.last[1] = nullptr;
+    session.index = 0;
+    session.loggedFrame = 0;
 }
 
-// HyperXR's frame scheduler predicts independently. In this single-threaded
-// test, latch VrApi's upcoming display time once per locate/render/end cycle.
-// The projection layer must carry the exact head pose used by xrLocateViews.
+// Latch one prediction per frame. The broker adapter exposes the predicted
+// time through xrWaitFrame. The direct demo calls HyperXR's scheduler only.
 void predict() {
     if (session.predicted) return;
     session.displayTime = vrapi_GetPredictedDisplayTime(session.vr, ++session.index);
     session.tracking = vrapi_GetPredictedTracking2(session.vr, session.displayTime);
+    session.predictedTime = llround(session.displayTime * 1e9) + session.clockOffset;
     session.predicted = true;
 }
 
@@ -63,6 +146,7 @@ bool submit(const ovrLayerProjection2& layer, bool flush) {
     frame.Layers = layers;
     ovrResult result = vrapi_SubmitFrame2(session.vr, &frame);
     session.predicted = false;
+    session.submitFailed = result < 0;
     if (result < 0) ERR("SubmitFrame2 failed %d, frame %lld", result, session.index);
     return result >= 0;
 }
@@ -73,32 +157,81 @@ void black(bool flush) {
 }
 } // namespace
 
-extern "C" __attribute__((visibility("default")))
-void pacificSetup(ANativeWindow *surface, ovrJava *java) {
-    if (window) {
-        leave();
-        vrapi_Shutdown();
-        ANativeWindow_release(window);
-        window = nullptr;
-        viewer = nullptr;
-        activity = {};
-    }
-    session = {};
-    if (!surface || !java) return;
-    activity = *java;
+// Acquire the activity only for an instance, never at loader enumeration time.
+bool pacificActivity(JavaVM *vm, jobject obj) {
+    if (!vm || !obj || activity.ActivityObject) return false;
+    activity.Vm = vm;
+    JNIEnv *env = envForThread();
+    if (!env) return false;
+    if (!directWindow && !lookupWindow(env, obj)) return false;
+    activity.ActivityObject = env->NewGlobalRef(obj);
+    if (jniFailed(env) || !activity.ActivityObject) return false;
+    INFO("Acquired NativeActivity");
     auto parms = vrapi_DefaultInitParms(&activity);
     int status = vrapi_Initialize(&parms);
-    if (status != VRAPI_INITIALIZE_SUCCESS) {
-        ERR("VrApi initialization failed %d", status);
-        return;
-    }
-    ANativeWindow_acquire(surface);
-    window = surface;
-    INFO("VrApi initialized");
+    initialized = status == VRAPI_INITIALIZE_SUCCESS;
+    if (!initialized) ERR("VrApi initialization failed %d", status);
+    else INFO("VrApi initialized");
+    return initialized;
 }
 
-extern "C" __attribute__((visibility("default")))
-int pacificSubmittedFrames() { return session.stereoFrames; }
+// Called from xrPollEvent on the rendering thread after Android event pumping.
+// The client can create its session and allocate textures before a surface exists.
+bool pacificSyncSurface() {
+    if (!session.context || !initialized) return false;
+    JNIEnv *env = envForThread();
+    ANativeWindow *w = directWindow;
+    if (w) ANativeWindow_acquire(w);
+    else if (env) w = resumedWindow(env);
+    if (w == window) {
+        if (w) ANativeWindow_release(w);
+        return session.vr != nullptr;
+    }
+    leave();
+    if (!w) return false;
+    window = w;
+    auto mode = vrapi_DefaultModeParms(&activity);
+    mode.Flags &= ~VRAPI_MODE_FLAG_RESET_WINDOW_FULLSCREEN;
+    mode.Flags |= VRAPI_MODE_FLAG_NATIVE_WINDOW;
+    mode.Display = reinterpret_cast<size_t>(session.display);
+    mode.ShareContext = reinterpret_cast<size_t>(session.context);
+    mode.WindowSurface = reinterpret_cast<size_t>(window);
+    session.vr = vrapi_EnterVrMode(&mode);
+    if (!session.vr) {
+        ERR("vrapi_EnterVrMode failed");
+        return false;
+    }
+    // Express VrApi's display time in the monotonic clock used by OpenXR.
+    XrTime start = hxp::nowNs();
+    double vrNow = vrapi_GetTimeInSeconds();
+    session.clockOffset = (start + hxp::nowNs()) / 2 - llround(vrNow * 1e9);
+    auto initial = vrapi_GetPredictedTracking2(session.vr, 0);
+    float ipd = vrapi_GetInterpupillaryDistance(&initial);
+    if (viewer && ipd > 0.04f && ipd < 0.09f) viewer->ipdM = ipd;
+    INFO("Entered VR, IPD %.4f m", ipd);
+    return true;
+}
+
+XrTime pacificPrediction(XrTime previous) {
+    if (!session.vr) return 0;
+    predict();
+    if (session.predictedTime <= previous) session.predictedTime = previous + 1;
+    return session.predictedTime;
+}
+
+bool pacificSubmitFailed() { return session.submitFailed; }
+
+// The direct demo owns an explicit surface and does not need broker discovery
+// or JNI access to private framework fields.
+extern "C" void pacificSetup(ANativeWindow *surface, ovrJava *java) {
+    if (activity.Vm) hxp::trackerStop();
+    if (!surface || !java) return;
+    directWindow = surface;
+    ANativeWindow_acquire(directWindow);
+    if (!pacificActivity(java->Vm, java->ActivityObject)) hxp::trackerStop();
+}
+
+extern "C" int pacificSubmittedFrames() { return session.stereoFrames; }
 
 namespace hxp {
 int64_t nowNs() {
@@ -107,7 +240,7 @@ int64_t nowNs() {
     return static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
 }
 
-void init(void*, void*) {} // Activity and native surface come from pacificSetup.
+void init(void*, void*) {} // The loader context may be an Application.
 
 void loadConfig(HxConfig *c) {
     *c = {};
@@ -115,7 +248,8 @@ void loadConfig(HxConfig *c) {
     c->eyeWidthPx = c->eyeHeightPx = 1024;
     c->fovDeg = 90;
     c->refreshHz = 60;
-    if (!window) return;
+    c->eyeHeightM = 1.6f; // nominal only
+    if (!initialized) return;
     viewer = c;
     int w = vrapi_GetSystemPropertyInt(&activity, VRAPI_SYS_PROP_SUGGESTED_EYE_TEXTURE_WIDTH);
     int h = vrapi_GetSystemPropertyInt(&activity, VRAPI_SYS_PROP_SUGGESTED_EYE_TEXTURE_HEIGHT);
@@ -128,58 +262,70 @@ void loadConfig(HxConfig *c) {
 }
 
 void trackerStart() {}
-void trackerStop() { viewer = nullptr; }
+void trackerStop() {
+    leave();
+    viewer = nullptr;
+    if (directWindow) ANativeWindow_release(directWindow);
+    directWindow = nullptr;
+    auto env = envForThread();
+    if (initialized) vrapi_Shutdown();
+    initialized = false;
+    if (env && activity.ActivityObject) env->DeleteGlobalRef(activity.ActivityObject);
+    if (attached && activity.Vm) activity.Vm->DetachCurrentThread();
+    attached = false;
+    activity = {};
+}
 void recenter() {} // The Go controls recentering.
 void readInput(HxInput *out) { *out = {}; }
 bool readHands(HxHandShared*, bool) { return false; }
 void haptic(int, float, int64_t) {}
 void passthroughWanted() {}
 
-bool headPose(int64_t, const HxConfig& config, XrPosef *out) {
+bool headPose(int64_t time, const HxConfig& config, XrPosef *out) {
     *out = hx::identity();
     if (!session.vr) return false;
-    predict();
-    const ovrPosef& p = session.tracking.HeadPose.Pose;
+    if (directWindow) predict();
+    // Out-of-frame space queries must not reserve the next frame index.
+    const bool latched = session.predicted && (directWindow || time == session.predictedTime);
+    const ovrTracking2 tracking = latched ? session.tracking :
+        vrapi_GetPredictedTracking2(session.vr, (time - session.clockOffset) * 1e-9);
+    const ovrPosef& p = tracking.HeadPose.Pose;
     const auto& q = p.Orientation;
     out->orientation = {q.x, q.y, q.z, q.w};
     // VrApi and OpenXR use right-handed, -Z forward, +Y up. Preserve
     // VrApi's neck model. No room tracking or measured floor is available.
     out->position = {p.Position.x, p.Position.y + config.eyeHeightM, p.Position.z};
-    bool valid = (session.tracking.Status & VRAPI_TRACKING_STATUS_ORIENTATION_TRACKED) && hx::poseValid(*out);
-    if (session.index == 1 || session.index % 180 == 0)
+    bool valid = (tracking.Status & VRAPI_TRACKING_STATUS_ORIENTATION_TRACKED) && hx::poseValid(*out);
+    if (latched && session.index != session.loggedFrame && (session.index == 1 || session.index % 180 == 0)) {
         INFO("Frame %lld tracking=0x%x pose=(%.3f %.3f %.3f %.3f) valid=%d",
-             session.index, session.tracking.Status, q.x, q.y, q.z, q.w, valid);
+             session.index, tracking.Status, q.x, q.y, q.z, q.w, valid);
+        session.loggedFrame = session.index;
+    }
     return valid;
 }
 
 XrResult gfxCreateSession(const void *binding, HxSessionGfx **out) {
-    if (!window) return XR_ERROR_INITIALIZATION_FAILED;
+    if (!initialized) return XR_ERROR_INITIALIZATION_FAILED;
     if (session.vr) return XR_ERROR_LIMIT_REACHED;
     auto b = static_cast<const XrGraphicsBindingOpenGLESAndroidKHR*>(binding);
     if (!b || b->type != XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR ||
         !b->context || !b->display || b->context != eglGetCurrentContext() ||
         b->display != eglGetCurrentDisplay()) return XR_ERROR_GRAPHICS_DEVICE_INVALID;
-    auto mode = vrapi_DefaultModeParms(&activity);
-    mode.Flags &= ~VRAPI_MODE_FLAG_RESET_WINDOW_FULLSCREEN;
-    mode.Flags |= VRAPI_MODE_FLAG_NATIVE_WINDOW;
-    mode.Display = reinterpret_cast<size_t>(b->display);
-    mode.ShareContext = reinterpret_cast<size_t>(b->context);
-    mode.WindowSurface = reinterpret_cast<size_t>(window);
     session = {};
-    session.vr = vrapi_EnterVrMode(&mode);
-    if (!session.vr) {
-        ERR("vrapi_EnterVrMode failed");
-        return XR_ERROR_INITIALIZATION_FAILED;
-    }
-    auto initial = vrapi_GetPredictedTracking2(session.vr, 0);
-    float ipd = vrapi_GetInterpupillaryDistance(&initial);
-    if (viewer && ipd > 0.04f && ipd < 0.09f) viewer->ipdM = ipd;
-    INFO("Entered VR, IPD %.4f m", ipd);
+    session.display = b->display;
+    session.context = b->context;
+    if (directWindow) {
+        if (!pacificSyncSurface()) {
+            leave();
+            session = {};
+            return XR_ERROR_INITIALIZATION_FAILED;
+        }
+    } else INFO("Session created, waiting for resumed surface");
     *out = &session;
     return XR_SUCCESS;
 }
 
-void gfxDestroySession(HxSessionGfx *s) { if (s == &session) leave(); }
+void gfxDestroySession(HxSessionGfx *s) { if (s == &session) { leave(); session = {}; } }
 
 XrResult gfxEnumerateFormats(int64_t *formats, uint32_t capacity, uint32_t *count) {
     *count = 1;
@@ -192,7 +338,7 @@ XrResult gfxEnumerateFormats(int64_t *formats, uint32_t capacity, uint32_t *coun
 
 XrResult gfxCreateSwapchain(HxSessionGfx *g, const XrSwapchainCreateInfo *ci,
                             HxSwapchainGfx **out, uint32_t *count) {
-    if (g != &session || !session.vr) return XR_ERROR_SESSION_LOST;
+    if (g != &session || !session.context) return XR_ERROR_SESSION_LOST;
     if (ci->format != GL_RGBA8) return XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
     if (ci->arraySize != 1 || ci->faceCount != 1 || ci->sampleCount != 1 ||
         ci->mipCount != 1 || ci->createFlags) return XR_ERROR_FEATURE_UNSUPPORTED;

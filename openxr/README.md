@@ -1,9 +1,15 @@
 # A stereo OpenXR experiment on the Go
 
-This is a **single application** that draws an OpenXR scene through the
-stock Go compositor. It exercises the Android 7.1.1 tracking and presentation
-path. It does not register a runtime for other apps, replace the shell or
-modify any other package. It needs no network permission or background service.
+For **Android runtime discovery**, follow the [broker and runtime guide](runtime/README.md).
+It includes a [loader fix for Android 7.1](loader/README.md) and a test
+using the upstream GLES `libhello_xr.so`. The official APK aborts with
+its bundled loader on API 25. Use the separately signed test APK here.
+
+## Direct demo
+
+The standalone application below exercises the same tracking and stereo
+backend without requiring an installed broker or runtime. It needs no
+network permission or background service.
 
 * [test.cpp](test.cpp) is a native OpenXR 1.0 client. It asks for
   `XR_KHR_android_create_instance` and `XR_KHR_opengl_es_enable`, enters

@@ -1,0 +1,43 @@
+--- a/src/external/android-jni-wrappers/wrap/android.content.cpp
++++ b/src/external/android-jni-wrappers/wrap/android.content.cpp
+@@ -41,11 +41,7 @@
+       query1(classRef().getMethod(
+           "query", "(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/"
+                    "String;[Ljava/lang/String;Ljava/lang/String;Landroid/os/"
+-                   "CancellationSignal;)Landroid/database/Cursor;")),
+-      query2(classRef().getMethod(
+-          "query",
+-          "(Landroid/net/Uri;[Ljava/lang/String;Landroid/os/Bundle;Landroid/os/"
+-          "CancellationSignal;)Landroid/database/Cursor;")) {
++                   "CancellationSignal;)Landroid/database/Cursor;")) {
+     MetaBaseDroppable::dropClassRef();
+ }
+ } // namespace android::content
+--- a/src/external/android-jni-wrappers/wrap/android.content.h
++++ b/src/external/android-jni-wrappers/wrap/android.content.h
+@@ -276,7 +276,6 @@
+     struct Meta : public MetaBaseDroppable {
+         jni::method_t query;
+         jni::method_t query1;
+-        jni::method_t query2;
+-
++
+         /*!
+          * Singleton accessor
+--- a/src/external/android-jni-wrappers/wrap/android.content.impl.h
++++ b/src/external/android-jni-wrappers/wrap/android.content.impl.h
+@@ -82,7 +82,13 @@
+     net::Uri const &uri, jni::Array<std::string> const &projection,
+     jni::Object const &queryArgs, jni::Object const &cancellationSignal) {
+     assert(!isNull());
++    // This overload was added in API 26. Earlier Android versions can
++    // still use the ordinary selection-based query for broker discovery.
++    static const auto query2 = jni::Class(ContentResolver::getTypeName()).getMethod(
++        "query",
++        "(Landroid/net/Uri;[Ljava/lang/String;Landroid/os/Bundle;Landroid/os/"
++        "CancellationSignal;)Landroid/database/Cursor;");
+     return database::Cursor(
+-        object().call<jni::Object>(Meta::data().query2, uri.object(),
++        object().call<jni::Object>(query2, uri.object(),
+                                    projection, queryArgs, cancellationSignal));
+ }
