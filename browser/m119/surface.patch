@@ -1,0 +1,80 @@
+--- a/components/webxr/android/java/src/org/chromium/components/webxr/XrHostActivity.java
++++ b/components/webxr/android/java/src/org/chromium/components/webxr/XrHostActivity.java
+@@ -9,5 +9,9 @@
+ import android.content.Intent;
+ import android.os.Bundle;
++import android.view.Surface;
++import android.view.SurfaceHolder;
+ import android.view.SurfaceView;
++
++import org.chromium.build.annotations.UsedByReflection;
+
+ // TODO(https://crbug.com/1435548): Investigate if this would benefit from
+@@ -19,5 +23,60 @@
+  * makes lifetime tracking and returning to the 2D browser when done cleaner.
+  */
+-public class XrHostActivity extends Activity {
++public class XrHostActivity extends Activity implements SurfaceHolder.Callback {
++    // Only the UI thread accesses the holder and lifecycle state.
++    private SurfaceHolder mHolder;
++    private boolean mResumed;
++    private volatile Surface mPublishedSurface;
++
++    /** Called by the XR thread. The SurfaceView retains ownership of the Surface. */
++    @UsedByReflection("PacificXR openxr/pacific.cpp")
++    public Surface goXrSurface() {
++        return mPublishedSurface;
++    }
++
++    private void publishSurface() {
++        mPublishedSurface = mResumed && mHolder != null ? mHolder.getSurface() : null;
++    }
++
++    @Override
++    public void surfaceCreated(SurfaceHolder holder) {
++        mHolder = holder;
++        publishSurface();
++    }
++
++    @Override
++    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
++        if (holder == mHolder) publishSurface();
++    }
++
++    @Override
++    public void surfaceDestroyed(SurfaceHolder holder) {
++        if (holder != mHolder) return;
++        mPublishedSurface = null;
++        mHolder = null;
++    }
++
++    @Override
++    protected void onResume() {
++        super.onResume();
++        mResumed = true;
++        publishSurface();
++    }
++
++    @Override
++    protected void onPause() {
++        mPublishedSurface = null;
++        mResumed = false;
++        super.onPause();
++    }
++
++    @Override
++    protected void onDestroy() {
++        mPublishedSurface = null;
++        mResumed = false;
++        mHolder = null;
++        super.onDestroy();
++    }
++
+     /**
+      * Creates an Intent to start the {@link XrHostActivity}.
+@@ -44,4 +103,5 @@
+
+         SurfaceView defaultView = new SurfaceView(this);
++        defaultView.getHolder().addCallback(this);
+         setContentView(defaultView);
+     }

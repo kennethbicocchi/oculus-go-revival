@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; media-src blob:; connect-src 'none'">
+<title>Go · WebXR check</title>
+<style>
+  body { margin: 3vw auto; width: 90%; max-width: 52rem; background: #0b1728; color: #e4f8ff; font: 18px/1.45 system-ui, sans-serif }
+  h1 { font-size: 1.65rem; margin: 0 0 0.4rem }
+  h1 span { color: #5ff1cf }
+  button, select, input { margin: 0.2rem; font: inherit; max-width: 95% }
+  button, select { padding: .6rem 1rem; border-radius: .4rem; border: 0 }
+  button { background: #5ff1cf; font-weight: bold; color: #0b1728 }
+  #start { display: block; width: 100%; margin: 1rem 0; padding: 2.5rem 1rem; font-size: 1.35rem }
+  #support { color: #b6cbdc }
+  button:disabled { opacity: .55 }
+  :focus { outline: 4px solid #ffb967; outline-offset: 3px }
+  p { margin: .6rem 0 }
+  fieldset { margin: 1.2rem 0; padding: .6rem; border: 1px solid #6b8498 }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .87rem; color: #b6cbdc }
+  #result { color: #ffcb90 }
+</style>
+<h1><span>Go</span> · WebXR check</h1>
+<span id="support" role="status">Checking immersive VR…</span>
+<p>Aim at four orange circles using the Go controller and trigger, or look at each
+one for a second without a controller.</p>
+<button id="start" autofocus disabled>Enter VR</button>
+<p>Try a gamepad’s left stick and bottom button, or the arrow keys and Enter.
+Press Esc to exit.</p>
+<fieldset>
+    <legend>Optional local film instead of targets</legend>
+    <input id="file" type="file" accept="video/*" aria-label="Local film">
+    <select id="layout" aria-label="Movie layout">
+        <option value="lr">Side by side · left first</option>
+        <option value="rl">Side by side · right first</option>
+        <option value="mono">Mono</option>
+    </select>
+    <button id="clear">Clear</button>
+    <p>Use a 16∶9 picture per eye. Select to pause or resume. No upload.</p>
+</fieldset>
+<p id="result" role="status"></p>
+<pre id="report"></pre>
+<video id="movie" playsinline hidden></video>
+<script type="module" src="./app.js"></script>
+</html>

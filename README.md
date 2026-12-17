@@ -184,11 +184,12 @@ multiply screenshot coordinates by `2560 / screenshot_width`.
 
 ### Loading a URL from the command line
 
-Works on any browser that registers a `VIEW` intent:
+On the stock unlocked build, send the URL to the VR browser launcher.
+Opening WebVRActivity directly can drop the URL and show the home page.
 
 ```bash
 adb shell am start -a android.intent.action.VIEW -d "https://example.com" \
-  -n com.oculus.browser/.WebVRActivity
+  -n com.oculus.os.vrbrowserlauncher/.MainActivity
 ```
 
 ---
@@ -245,7 +246,12 @@ location. On a VR headset that is absurd. Prefer an open-source launcher.
 
 ---
 
-## Alternative browsers: all of them fail
+## Checking WebXR and alternative browsers
+
+[Go WebXR check](browser/README.md) opens an offline pointer and stereo
+video test in Oculus Browser. It includes gaze, gamepad and keyboard
+fallbacks inside the page. The guide identifies the stock Chromium engine,
+pins public source revisions and explains the API 25 limits on a replacement.
 
 The stock **Oculus Browser** is the only usable one, and the logs explain why.
 It is Chromium, but with its engine wired directly into the VR compositor —
@@ -281,8 +287,7 @@ members-only (the SDKs can be placed manually), GeckoView must be built from
 source with patches or WebXR sessions won't work, and the Go has not been a
 tested target for years.
 
-**If you want a modern browser on this device, this is the path.** Nobody has
-walked it recently. If you do, please open an issue here.
+If you try this path, please open an issue with your build and results.
 
 ---
 
