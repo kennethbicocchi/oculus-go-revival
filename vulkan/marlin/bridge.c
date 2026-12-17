@@ -23,7 +23,9 @@ typedef const NativeHandle *Handle;
 typedef int (*Alloc)(int, int, int, int, Handle *, int *);
 typedef int (*Free)(Handle);
 
-#ifndef HOST_TEST
+#if defined(GO_APP_BUFFER)
+#include "app/queue.h"
+#elif !defined(HOST_TEST)
 #include <dlfcn.h>
 #include <unistd.h>
 // Prefixes of hardware.h and gralloc.h from Android 7.1.1. The Go has

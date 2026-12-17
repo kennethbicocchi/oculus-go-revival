@@ -14,6 +14,13 @@ and a [multiview clear workaround](layer/README.md). See the
 [matched offscreen measurements](stereo/RESULTS.md) for results and limits.
 The system compositor, display and sensor paths remain on the original stack.
 
+The [private ARM64 app build](marlin/app/README.md) uses the same storage
+in a normal API 25 activity. It supplies the Vulkan dispatch library and
+shared image interface for the [OpenXR experiment](https://github.com/kennethbicocchi/oculus-go-revival/pull/6).
+The test client can render directly into the gralloc allocations sampled
+by VrApi. Follow the private build instructions to reproduce it locally.
+No proprietary libraries are included here.
+
 ## Stock baseline
 
 Meta's unlocked build `20480400000200000` for Android 7.1.1 ships both HALs
