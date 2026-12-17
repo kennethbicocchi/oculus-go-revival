@@ -50,6 +50,35 @@ with no subfolders. The app lists MP4, M4V, MKV and WebM files. Return to
 the film list and reopen the app to refresh it. **Uninstalling the app also
 deletes its movie folder.** Keep the originals elsewhere.
 
+## Automatic stereo
+
+Select a movie and press Play. **Auto** is the default and returns when
+you choose a different film. There is no need to cycle formats first.
+For flat movies the player checks the following signals in order.
+
+1. [MP4 st3d](https://github.com/google/spatial-media/blob/master/docs/spherical-video-v2-rfc.md#stereoscopic-3d-video-box-st3d)
+   and [Matroska/WebM StereoMode](https://www.matroska.org/technical/elements.html)
+   specify the split and eye order. The reader follows box boundaries,
+   skips media payloads and inspects at most 512 headers.
+2. Delimited, case-insensitive filename tags include `HalfSBS`, `HSBS`,
+   `FullSBS`, `FSBS`, `HalfTB`, `FullTB`, `H-OU` and `F-OU`. They can
+   specify half or full packing when consistent with the container.
+   Both example trailers use `HalfSBS`. The Bunny files use `FullTB`.
+3. Without a usable tag, the player tries up to two keyframes on a background
+   thread. It looks for matching edges in the two halves, allowing a small
+   horizontal shift. Playback waits at most 1.5 seconds for this check.
+   If a frame cannot be read or the comparison is inconclusive, the player
+   uses mono. Repeated patterns may look stereo, and dark scenes or large
+   disparities may hide a stereo pair.
+
+A bare SBS or TB tag or an image match gives only the split. A width/height
+ratio above 2.7 suggests full SBS and one below 1.3 suggests full TB.
+Otherwise assume half packing. Dimensions alone never split an untagged
+movie. Eye order defaults to left first. Use an explicit half or full
+filename tag to avoid preview decoding. Choose a manual layout to override
+detection, force left first, or watch 180° or 360° video. From Auto, one
+Left forces mono and one Right forces half SBS.
+
 ## Film cadence
 
 Cinema asks VrApi for 72 Hz for 24 or 23.976 fps material, and 60 Hz for
@@ -75,10 +104,10 @@ audio track, preserve its original frame rate and stereo packing with
 
 ```sh
 ffmpeg -i trailer.mkv -map 0:v:0 -map 0:a:0 -vf setsar=1 -c:v libx265 \
-  -pix_fmt yuv420p -crf 20 -tag:v hvc1 -c:a aac -ac 2 -b:a 192k trailer.mp4
+  -pix_fmt yuv420p -crf 20 -tag:v hvc1 -c:a aac -ac 2 -b:a 192k trailer-HalfSBS.mp4
 ```
 
-Check the chosen format in the menu. Search `adb logcat -s GoVR` for
+Leave the format on Auto. Search `adb logcat -s GoVR` for
 `Cinema started` and `Cinema observed refresh`. A matching panel rate
 alone does not establish that every decoded frame arrived on time.
 
@@ -107,14 +136,17 @@ The pointer is specific to this player. The angular hit test is covered
 by host tests. Physical alignment and pairing still need a working remote.
 
 The screen starts centered on your view. Playback pauses when the app
-leaves VR. Press play to resume. The default is mono. Half side-by-side
+leaves VR. Press play to resume. Half side-by-side
 (SBS) and half top/bottom keep the encoded aspect ratio per eye. Full
 SBS halves the display width and full top/bottom halves the display height.
-Left goes first. Additional modes are 360°, 360° top/bottom and 180° SBS.
+Additional modes are 360°, 360° top/bottom and 180° SBS.
 
 ## Verify
 
 ```sh
+tests=$(mktemp -d)
+javac --release 8 -d "$tests" govr/cinema/StereoLayout.java govr/cinema/StereoLayoutTest.java
+java -cp "$tests" org.gorevival.cinema.StereoLayoutTest
 c++ -std=c++17 govr/cinema/cadence_test.cpp -o /tmp/cadence-test && /tmp/cadence-test
 c++ -std=c++17 govr/cinema/layout_test.cpp -o /tmp/layout-test && /tmp/layout-test
 c++ -std=c++17 govr/cinema/point_test.cpp -o /tmp/point-test && /tmp/point-test
@@ -129,8 +161,17 @@ ffmpeg -hide_banner -loglevel error -f lavfi -i 'color=c=red:s=640x360:r=24:d=6'
     -pix_fmt yuv420p -x265-params log-level=error -tag:v hvc1 -c:a aac Stereo-FullSBS.mp4
 ```
 
-Copy it to the movie directory, turn the volume down and select **Full SBS**.
+Copy it to the movie directory, turn the volume down and play it in **Auto**.
+Look for `layout=Full SBS auto=1` in the `Cinema started` log line.
 Check that the left eye sees red, the right sees green, a tone plays, and
 turning your head leaves the screen in place. Check pause and resume, then
-return to the list and start a second film. For diagnostics use
+return to the list and start a second film. For a half-SBS movie check that
+each eye sees a single scene instead of both copies. Seek past any title
+card and compare the two views. For diagnostics use
 `adb logcat -s GoVR GoCinema MediaPlayer ACodec`.
+
+On an unlocked Go, starting Grogu trailer 4 with only film selection and
+Enter logged `1920x804 fps=24.000 layout=Half SBS auto=1 rightFirst=0`.
+A scene beyond the rating card showed a single unsqueezed picture per eye,
+and both VrApi and the panel reported 72 Hz. The local encode had no stereo
+container flag. Its HalfSBS filename supplied the layout.

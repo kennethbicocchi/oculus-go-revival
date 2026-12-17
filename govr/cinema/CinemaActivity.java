@@ -1,9 +1,12 @@
 package org.gorevival.cinema;
 
+import android.graphics.Bitmap;
+import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.os.Environment;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Surface;
 import com.govr.client.PanelText;
@@ -12,6 +15,9 @@ import java.io.FileInputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /** All playback calls are serialized on the native app thread. */
 public final class CinemaActivity extends android.app.NativeActivity {
@@ -21,7 +27,10 @@ public final class CinemaActivity extends android.app.NativeActivity {
     }
 
     private File[] movies = new File[0];
-    private int milliFps;
+    private int milliFps, layoutHint;
+    private static final ExecutorService scans = Executors.newSingleThreadExecutor();
+    private Future<Integer> preview;
+    private long deadline;
     private volatile MediaPlayer player;
     private volatile MediaPlayer prepared;
     private volatile MediaPlayer failed;
@@ -88,10 +97,57 @@ public final class CinemaActivity extends android.app.NativeActivity {
         return hint;
     }
 
+    // The extractor and MediaPlayer do not consistently surface stereo metadata
+    // on API 25. Only try preview decoding if neither the container nor name helps.
+    private static int previewLayout(File file) throws Exception {
+        MediaMetadataRetriever r = new MediaMetadataRetriever();
+        try (FileInputStream stream = new FileInputStream(file)) {
+            r.setDataSource(stream.getFD());
+            long durationUs = Long.parseLong(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)) * 1000;
+            if (durationUs <= 0) return StereoLayout.UNKNOWN;
+            int[] pixels = new int[StereoLayout.W * StereoLayout.H];
+            long[] times = {Math.min(durationUs/8, 12_000_000), Math.min(durationUs/2, 32_000_000)};
+            for (long time : times) {
+                if (Thread.currentThread().isInterrupted()) break;
+                Bitmap frame = r.getFrameAtTime(time, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                if (frame == null) continue;
+                try {
+                    // Downsample in stages to smooth detail before comparing edges.
+                    while (frame.getWidth() > StereoLayout.W*2 && frame.getHeight() > StereoLayout.H*2) {
+                        Bitmap half = Bitmap.createScaledBitmap(frame, frame.getWidth()/2, frame.getHeight()/2, true);
+                        frame.recycle();
+                        frame = half;
+                    }
+                    Bitmap small = Bitmap.createScaledBitmap(frame, StereoLayout.W, StereoLayout.H, true);
+                    if (small != frame) frame.recycle();
+                    frame = small;
+                    frame.getPixels(pixels, 0, StereoLayout.W, 0, 0, StereoLayout.W, StereoLayout.H);
+                } finally {
+                    frame.recycle();
+                }
+                for (int i = 0; i < pixels.length; i++) {
+                    int rgb = pixels[i];
+                    pixels[i] = (((rgb >> 16) & 255) + 2*((rgb >> 8) & 255) + (rgb & 255)) / 4;
+                }
+                int axis = StereoLayout.classify(pixels);
+                if (axis != StereoLayout.UNKNOWN) return axis;
+            }
+            return StereoLayout.UNKNOWN;
+        } finally {
+            r.release();
+        }
+    }
+
     // Local files only. Use the fd overload so mediaserver doesn't need directory access.
     public boolean prepareMovie(int index) {
         releaseMovie();
-        milliFps = frameRate(movies[index]);
+        File movie = movies[index];
+        milliFps = frameRate(movie);
+        layoutHint = StereoLayout.hint(movie);
+        if (layoutHint == StereoLayout.UNKNOWN) {
+            deadline = SystemClock.elapsedRealtime() + 1500;
+            preview = scans.submit(() -> previewLayout(movie));
+        }
         player = new MediaPlayer();
         player.setOnPreparedListener(source -> prepared = source);
         player.setOnCompletionListener(source -> completed = source);
@@ -115,9 +171,20 @@ public final class CinemaActivity extends android.app.NativeActivity {
         if (failed == player) return new int[0];
         if (prepared != player) return null;
         int width = player.getVideoWidth(), height = player.getVideoHeight();
-        if (width > 0 && height > 0 && width <= 4096 && height <= 2160)
-            return new int[]{width, height, milliFps};
-        return new int[0];
+        if (width <= 0 || height <= 0 || width > 4096 || height > 2160) return new int[0];
+        if (preview != null) {
+            if (!preview.isDone() && SystemClock.elapsedRealtime() < deadline) return null;
+            if (preview.isDone()) {
+                try { layoutHint = preview.get(); }
+                catch (Exception e) { Log.w("GoCinema", "No stereo preview", e); }
+                Log.i("GoCinema", "Stereo preview axis=" + layoutHint);
+            } else {
+                preview.cancel(true);
+                Log.i("GoCinema", "Stereo preview timed out");
+            }
+            preview = null;
+        }
+        return new int[]{width, height, milliFps, StereoLayout.resolve(layoutHint, width, height)};
     }
 
     public void attachMovie(Surface surface) {
@@ -144,6 +211,8 @@ public final class CinemaActivity extends android.app.NativeActivity {
     }
 
     public void releaseMovie() {
+        if (preview != null) preview.cancel(true);
+        preview = null;
         if (player != null) player.release();
         player = failed = prepared = completed = null;
     }

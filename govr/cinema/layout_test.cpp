@@ -2,6 +2,26 @@
 #include <cassert>
 
 int main() {
+    MovieFormat format;
+    assert(format.choice == Auto && format.current() == Mono);
+    format.detect(HalfSbs);
+    assert(format.current() == HalfSbs && !format.reverse());
+    format.cycle(-1);
+    assert(format.choice == Mono);
+    format.detect(FullTb | 8);
+    assert(format.current() == Mono && !format.reverse());
+    format.cycle(1);
+    assert(format.choice == Auto && format.current() == FullTb && format.reverse());
+    format.cycle(1);
+    assert(format.current() == HalfSbs && !format.reverse());
+    for (int i = 1; i < Count; ++i) format.cycle(1);
+    assert(format.choice == Auto);
+    format = {};
+    format.detect(-1);
+    assert(format.current() == Mono && !format.reverse());
+    format.detect(FullSbs);
+    assert(format.current() == FullSbs);
+
     for (int mode=Mono; mode<=FullTb; ++mode) {
         Layout layout = Layout(mode);
         int width = layout == FullSbs ? 3840 : 1920;

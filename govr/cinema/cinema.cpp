@@ -11,15 +11,16 @@
 
 namespace {
 const char* const labels[] = {"Mono", "Half SBS", "Full SBS", "Half top/bottom",
-                              "Full top/bottom", "360", "360 top/bottom", "180 SBS"};
+                              "Full top/bottom", "360", "360 top/bottom", "180 SBS", "Auto"};
+static_assert(sizeof(labels)/sizeof(labels[0]) == Count);
 
-ovrLayerCylinder2 Film(ovrTextureSwapChain* video, Layout mode, int w, int h,
+ovrLayerCylinder2 Film(ovrTextureSwapChain* video, Layout mode, bool reverse, int w, int h,
                        const ScreenParams& sp, float yaw, const ovrTracking2& tracking) {
     auto size = eyeCrop(mode, 0, w, h);
     auto layer = BuildScreenLayer(video, size.width, size.height, sp, yaw, tracking);
     for (int eye = 0; eye < 2; ++eye) {
         auto& t = layer.Textures[eye];
-        auto rect = eyeCrop(mode, eye, w, h);
+        auto rect = eyeCrop(mode, reverse ? 1-eye : eye, w, h);
         t.TextureMatrix.M[0][0] *= rect.w;
         t.TextureMatrix.M[0][2] = t.TextureMatrix.M[0][2] * rect.w + rect.x;
         t.TextureMatrix.M[1][1] *= rect.h;
@@ -52,7 +53,7 @@ struct Cinema {
         LOGI("Cinema refresh request=%d result=%d", rate, result);
         reportRate = frame + 60;
     }
-    Layout layout = Mono;
+    MovieFormat format;
     double hideAt = 0;
     int previousX = 0, previousY = 0;
 
@@ -74,13 +75,13 @@ struct Cinema {
             auto row = [&](Target t) { return target == t ? "\n▸" : "\n"; };
             text += row(Target::Film) + std::string("Next   •   ") + names[selected];
             text += row(Target::Play) + std::string("Play");
-            text += row(Target::Format) + std::string("Format   •   ") + labels[layout];
+            text += row(Target::Format) + std::string("Format   •   ") + labels[format.choice];
             panel.SetText(text + "\nAim and pull trigger");
             return;
         }
         for (int i = std::max(0, selected-1); i <= std::min((int)names.size()-1, selected+1); ++i)
             text += (i == selected ? "\n▸" : "\n") + names[i];
-        panel.SetText(text + "\n" + labels[layout] + "\n↑↓ Film    ←→ Format\nPlay   A / Trigger / Vol +\nVol −   Next film\nHold Vol −   Format");
+        panel.SetText(text + "\n" + labels[format.choice] + "\n↑↓ Film    ←→ Format\nPlay   A / Trigger / Vol +\nVol −   Next film\nHold Vol −   Format");
     }
 
     void init() {
@@ -102,6 +103,7 @@ struct Cinema {
         auto* e = java.Env;
         auto activity = java.ActivityObject;
         auto cls = e->GetObjectClass(activity);
+        std::string current = names.empty() ? "" : names[selected];
         names.clear();
         auto list = e->GetMethodID(cls, "listMovies", "()[Ljava/lang/String;");
         auto files = (jobjectArray)e->CallObjectMethod(activity, list);
@@ -117,6 +119,7 @@ struct Cinema {
         }
         e->DeleteLocalRef(cls);
         if (selected >= (int)names.size()) selected = 0;
+        if (names.empty() || current != names[selected]) format = {};
         menu();
     }
 
@@ -155,21 +158,23 @@ struct Cinema {
         if (error()) { stop(); menu("Cannot decode film"); return; }
         if (!dims) return;
         loading = false;
-        if (e->GetArrayLength(dims) != 3) {
+        if (e->GetArrayLength(dims) != 4) {
             e->DeleteLocalRef(dims);
             stop(); menu("Unsupported movie"); return;
         }
-        jint size[3];
-        e->GetIntArrayRegion(dims, 0, 3, size);
+        jint size[4];
+        e->GetIntArrayRegion(dims, 0, 4, size);
         e->DeleteLocalRef(dims);
         width = size[0]; height = size[1];
+        format.detect(size[3]);
         video = vrapi_CreateAndroidSurfaceSwapChain(width, height);
         if (!video) { stop(); menu("Cannot create surface"); return; }
         rate = refreshHz(size[2]);
         applyRate();
         e->CallVoidMethod(java.ActivityObject, attach, vrapi_GetTextureSwapChainAndroidSurface(video));
         if (error()) { stop(); menu("Playback failed"); return; }
-        LOGI("Cinema started %dx%d fps=%.3f", width, height, size[2] / 1000.0);
+        LOGI("Cinema started %dx%d fps=%.3f layout=%s auto=%d rightFirst=%d", width, height,
+             size[2] / 1000.0, labels[format.current()], format.choice == Auto, format.reverse());
         center = true;
         panel.SetText("");
     }
@@ -186,19 +191,20 @@ struct Cinema {
                 if (video) { center = true; return; }
                 if (!names.empty()) {
                     int n = (int)names.size();
+                    if (n > 1) format = {};
                     selected = (selected + (code == AKEYCODE_DPAD_UP ? n-1 : 1)) % n;
                     menu();
                 }
                 return;
             case AKEYCODE_DPAD_LEFT: case AKEYCODE_DPAD_RIGHT:
                 if (video) { action = code == AKEYCODE_DPAD_LEFT ? -10000 : 10000; break; }
-                layout = Layout((layout + (code == AKEYCODE_DPAD_LEFT ? Count-1 : 1)) % Count);
+                format.cycle(code == AKEYCODE_DPAD_LEFT ? -1 : 1);
                 menu();
                 return;
             case AKEYCODE_M: case AKEYCODE_BUTTON_X:
-                layout = Layout((layout+1) % Count);
+                format.cycle(1);
                 if (!video) menu();
-                else { panel.SetText(labels[layout]); hideAt = NowSeconds()+1; }
+                else { panel.SetText(labels[format.choice]); hideAt = NowSeconds()+1; }
                 return;
             case AKEYCODE_ENTER: case AKEYCODE_DPAD_CENTER: case AKEYCODE_SPACE:
             case AKEYCODE_BUTTON_A: case AKEYCODE_MEDIA_PLAY_PAUSE:
@@ -306,11 +312,12 @@ struct Cinema {
         ovrLayerEquirect2 sphere;
         const ovrLayerHeader2* layers[] = {&black.Header, nullptr, nullptr};
         int count = 1;
+        const Layout layout = format.current();
         if (video && layout >= Sphere) {
             sphere = BuildEquirectLayer(video, yaw, layout == Sphere ? 1 : layout == SphereTb ? 2 : 4);
             layers[count++] = &sphere.Header;
         } else if (video) {
-            film = Film(video, layout, width, height, screen, yaw, pose);
+            film = Film(video, layout, format.reverse(), width, height, screen, yaw, pose);
             layers[count++] = &film.Header;
         }
         panel.Update(java.Env);
