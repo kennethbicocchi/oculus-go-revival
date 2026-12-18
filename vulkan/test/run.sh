@@ -11,7 +11,7 @@ set -- "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/sysroot/usr/include
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 tmp=$(cd "$tmp" && pwd)
-cp ../build.sh ../probe.c "$tmp"
+cp ../build.sh ../probe.c ../hal.h "$tmp"
 sh "$tmp/build.sh"
 test -s "$tmp/build/vk-aarch64" && test -s "$tmp/build/vk-armv7a" || exit 1
 

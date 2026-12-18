@@ -5,6 +5,15 @@ while GoVR uses ARM64. These tools check a local HAL against the stock shared
 libraries, then test the public Vulkan loader or a specific HAL in **one
 process**. They install no driver and change no persistent properties.
 
+## What an app gains
+
+The stock Go exposes Vulkan 1.0.87. A client that requires 1.1 can use
+the Pixel XL driver inside its own process. The Go lacks buffer interfaces
+the Pixel driver expects, so substituting the driver file alone fails.
+The Pixel build date predates the Go binary. The gain is API coverage.
+The measured headset submissions did not beat GLES. Use the opt-in
+path only for applications that need its additional capabilities.
+
 ## Android 10 Pixel XL experiment
 
 The [Marlin probe and bridge](marlin/README.md) run a separately supplied
@@ -36,7 +45,8 @@ A filename or a version string alone cannot settle compatibility.
 The HALs depend on `libgsl.so`, `libadreno_utils.so` and `libllvm-glnext.so`,
 among others. The binaries contain the strings `VK_KHR_multiview` and
 `VK_EXT_fragment_density_map`. Only runtime queries can show what is
-exposed on the Adreno 530. No newer HAL has been verified here.
+exposed on the Adreno 530. Both tested drivers advertised multiview.
+Neither exposed a Vulkan fragment density map on this hardware.
 [Mesa's documentation](https://docs.mesa3d.org/drivers/freedreno.html)
 distinguishes Freedreno GL support from Turnip's Vulkan hardware support.
 Turnip doesn't target A5xx.
@@ -91,7 +101,9 @@ libraries.
 
 These are **offline comparisons** of pairs of `vulkan.msm8996.so` files
 against the original Go system. Dates are embedded driver build dates.
-Both ABIs had the same verdict for each pair. No candidate was loaded.
+Both ABIs had the same verdict for each pair. This import check does
+not load the files. The separate Marlin tests above supply a compatibility
+bridge before loading the Pixel driver.
 
 | Reference tree | Date | First issue |
 |---|---|---|
